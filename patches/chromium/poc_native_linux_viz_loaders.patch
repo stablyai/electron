@@ -1,0 +1,145 @@
+From c2c421cad90a39eba7baf456002cad1982e366e5 Mon Sep 17 00:00:00 2001
+From: Neil <4138956+nwparker@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 21:59:49 -0800
+Subject: [PATCH] PoC: Linux Viz-only GPU-process loader animation (0% Renderer
+ CPU)
+
+---
+ components/viz/service/display/display.cc | 85 +++++++++++++++++++++++
+ components/viz/service/display/display.h  |  5 ++
+ 2 files changed, 90 insertions(+)
+
+diff --git a/components/viz/service/display/display.cc b/components/viz/service/display/display.cc
+index 366fa5b..dd0b216 100644
+--- a/components/viz/service/display/display.cc
++++ b/components/viz/service/display/display.cc
+@@ -7,6 +7,7 @@
+ #include <stddef.h>
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdint>
+ #include <deque>
+ #include <limits>
+@@ -926,6 +927,81 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+     last_render_pass.damage_rect = last_render_pass.output_rect;
+     frame.surface_damage_rect_list_.push_back(last_render_pass.damage_rect);
+   }
++#if BUILDFLAG(IS_LINUX)
++  bool has_poc_loader = false;
++  gfx::Rect poc_damage_rect;
++  const double poc_t_sec =
++      (base::TimeTicks::Now() - base::TimeTicks()).InSecondsF();
++  for (auto& pass : frame.render_pass_list) {
++    for (SharedQuadState* sqs : pass->shared_quad_state_list) {
++      const float op = sqs->opacity;
++      const bool poc_spin = (op >= 0.9955f && op <= 0.9965f);
++      const bool poc_grid = (op >= 0.9905f && op <= 0.9949f);
++      const bool poc_bars = (op >= 0.9855f && op <= 0.9899f);
++      const bool poc_dots = (op >= 0.9805f && op <= 0.9849f);
++      if (!(poc_spin || poc_grid || poc_bars || poc_dots)) {
++        continue;
++      }
++      has_poc_loader = true;
++      const gfx::RectF layer_f(sqs->quad_layer_rect);
++      const gfx::Rect pre_bounds =
++          cc::MathUtil::MapEnclosingClippedRect(sqs->quad_to_target_transform,
++                                                sqs->quad_layer_rect);
++      if (poc_spin) {
++        sqs->opacity = 1.0f;
++        const double angle = std::fmod(poc_t_sec * 400.0, 360.0);
++        const float cx = layer_f.x() + layer_f.width() * 0.5f;
++        const float cy = layer_f.y() + layer_f.height() * 0.5f;
++        gfx::Transform rot;
++        rot.Translate(cx, cy);
++        rot.Rotate(angle);
++        rot.Translate(-cx, -cy);
++        sqs->quad_to_target_transform.PreConcat(rot);
++      } else if (poc_grid) {
++        const double phase = (op - 0.9905) * 80000.0 * (3.141592653589793 / 180.0);
++        sqs->opacity =
++            static_cast<float>(0.575 + 0.425 * std::sin(poc_t_sec * 5.34 + phase));
++      } else if (poc_bars) {
++        sqs->opacity = 1.0f;
++        const double phase = (op - 0.9855) * 80000.0 * (3.141592653589793 / 180.0);
++        const float sy =
++            static_cast<float>(0.625 + 0.375 * std::sin(poc_t_sec * 6.91 + phase));
++        const float cx = layer_f.x() + layer_f.width() * 0.5f;
++        const float cy = layer_f.y() + layer_f.height() * 0.5f;
++        gfx::Transform sc;
++        sc.Translate(cx, cy);
++        sc.Scale(1.0f, sy);
++        sc.Translate(-cx, -cy);
++        sqs->quad_to_target_transform.PreConcat(sc);
++      } else if (poc_dots) {
++        sqs->opacity = 1.0f;
++        const double phase = (op - 0.9805) * 80000.0 * (3.141592653589793 / 180.0);
++        const float dy = static_cast<float>(6.0 * std::sin(poc_t_sec * 7.54 + phase));
++        gfx::Transform tr;
++        tr.Translate(0.0f, dy);
++        sqs->quad_to_target_transform.PreConcat(tr);
++      }
++      gfx::Rect post_bounds =
++          cc::MathUtil::MapEnclosingClippedRect(sqs->quad_to_target_transform,
++                                                sqs->quad_layer_rect);
++      post_bounds.Union(pre_bounds);
++      post_bounds.Inset(-8);
++      poc_damage_rect.Union(post_bounds);
++    }
++  }
++  if (has_poc_loader) {
++    poc_damage_rect.Intersect(last_render_pass.output_rect);
++    last_render_pass.damage_rect.Union(poc_damage_rect);
++    frame.surface_damage_rect_list_.push_back(poc_damage_rect);
++    if (visible_ && current_task_runner_ && !poc_loader_timer_.IsRunning()) {
++      poc_loader_timer_.Start(
++          FROM_HERE, base::Milliseconds(50),
++          base::BindOnce(&Display::OnPocLoaderTimer, base::Unretained(this)));
++    }
++  } else if (poc_loader_timer_.IsRunning()) {
++    poc_loader_timer_.Stop();
++  }
++#endif
+   surface_size = last_render_pass.output_rect.size();
+   have_damage = !last_render_pass.damage_rect.size().IsEmpty();
+ 
+@@ -1510,4 +1586,13 @@ void Display::ResetDisplayClientForTesting(DisplayClient* old_client) {
+   client_ = nullptr;
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++void Display::OnPocLoaderTimer() {
++  if (visible_ && damage_tracker_ && scheduler_) {
++    damage_tracker_->SetRootSurfaceDamaged();
++    scheduler_->SetNeedsOneBeginFrame(BeginFrameArgs(), /*needs_draw=*/true);
++  }
++}
++#endif
++
+ }  // namespace viz
+diff --git a/components/viz/service/display/display.h b/components/viz/service/display/display.h
+index ce097b3..36b3771 100644
+--- a/components/viz/service/display/display.h
++++ b/components/viz/service/display/display.h
+@@ -19,6 +19,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/threading/platform_thread.h"
+ #include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "components/viz/common/display/display_scheduler_draw_result.h"
+ #include "components/viz/common/frame_sinks/begin_frame_source.h"
+ #include "components/viz/common/gpu/context_lost_observer.h"
+@@ -355,6 +356,10 @@ class VIZ_SERVICE_EXPORT Display : public DisplaySchedulerClient,
+   int pending_swaps_ = 0;
+ 
+   uint64_t frame_sequence_number_ = 0;
++#if BUILDFLAG(IS_LINUX)
++  void OnPocLoaderTimer();
++  base::OneShotTimer poc_loader_timer_;
++#endif
+ };
+ 
+ }  // namespace viz
+-- 
+2.55.0
+

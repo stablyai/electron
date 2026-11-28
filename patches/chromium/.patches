@@ -302,3 +302,4 @@ fix_allow_webcontentsimpl_centerselection_on_all_platforms.patch
 
 poc_native_ca_spinner.patch
 poc_native_dcomp_loaders.patch
+poc_native_linux_viz_loaders.patch
