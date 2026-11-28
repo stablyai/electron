@@ -108,7 +108,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 300
 
     steps:
       - name: Checkout stablyai/electron
@@ -144,6 +144,10 @@ jobs:
           mv "$GITHUB_WORKSPACE/electron-fork" "$BUILD_ROOT/src/electron"
           git -C "$BUILD_ROOT/src/electron" pack-refs --all
 
+          TAG="${{ inputs.release_tag || github.ref_name }}"
+          VER="${TAG#v}"
+          export ELECTRON_VER="${VER%%-*}"
+
           e init --root="$BUILD_ROOT" --import=release --remote-build=none --use-https --force ci-release
 
           python3 - <<PY
@@ -156,6 +160,7 @@ jobs:
               "blink_symbol_level = 0",
               "v8_symbol_level = 0",
               'target_cpu = "${{ matrix.arch }}"',
+              f'override_electron_version = "{os.environ["ELECTRON_VER"]}"',
           ])
           if os.environ.get("SCCACHE_BUCKET"):
               sc = pathlib.Path(os.environ.get("SCCACHE_PATH", "sccache")).as_posix()
