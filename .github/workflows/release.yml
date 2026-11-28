@@ -158,7 +158,7 @@ jobs:
               'target_cpu = "${{ matrix.arch }}"',
           ])
           if os.environ.get("SCCACHE_BUCKET"):
-              sc = os.environ.get("SCCACHE_PATH", "sccache").replace("\\", "/")
+              sc = pathlib.Path(os.environ.get("SCCACHE_PATH", "sccache")).as_posix()
               args.append(f'cc_wrapper = "{sc}"')
           cfg.write_text(json.dumps(d, indent=2))
           print("GN args:", args)
