@@ -11,10 +11,18 @@ on:
         description: "Build Windows x64"
         type: boolean
         default: true
+      build_win_arm64:
+        description: "Build Windows arm64 (cross-compiled on win32-x64 runner)"
+        type: boolean
+        default: false
       build_linux_x64:
         description: "Build Linux x64"
         type: boolean
         default: true
+      build_linux_arm64:
+        description: "Build Linux arm64 (cross-compiled on linux-x64 runner)"
+        type: boolean
+        default: false
       build_mac_arm64:
         description: "Build macOS arm64 (Blacksmith 12vCPU)"
         type: boolean
@@ -24,11 +32,11 @@ on:
         type: boolean
         default: false
       win_runner:
-        description: "GitHub Larger Runner label for Windows x64"
+        description: "GitHub Larger Runner label for Windows"
         required: true
         default: "electron-win-32core"
       linux_runner:
-        description: "GitHub Larger Runner label for Linux x64"
+        description: "GitHub Larger Runner label for Linux"
         required: true
         default: "electron-linux-32core"
       mac_runner:
@@ -51,37 +59,54 @@ env:
   AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BUILD_WIN_X64: ${{ inputs.build_win_x64 }}
+          BUILD_WIN_ARM64: ${{ inputs.build_win_arm64 }}
+          BUILD_LINUX_X64: ${{ inputs.build_linux_x64 }}
+          BUILD_LINUX_ARM64: ${{ inputs.build_linux_arm64 }}
+          BUILD_MAC_ARM64: ${{ inputs.build_mac_arm64 }}
+          BUILD_MAC_X64: ${{ inputs.build_mac_x64 }}
+          WIN_RUNNER: ${{ inputs.win_runner || 'electron-win-32core' }}
+          LINUX_RUNNER: ${{ inputs.linux_runner || 'electron-linux-32core' }}
+          MAC_RUNNER: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          is_push = os.environ["EVENT_NAME"] == "push"
+          def on(k, default_push=False):
+              return default_push if is_push else (os.environ.get(k, "").lower() == "true")
+          items = []
+          if on("BUILD_WIN_X64", True):
+              items.append({"id": "win32-x64", "os": "win32", "arch": "x64", "runner": os.environ["WIN_RUNNER"], "jobs": "20"})
+          if on("BUILD_WIN_ARM64", False):
+              items.append({"id": "win32-arm64", "os": "win32", "arch": "arm64", "runner": os.environ["WIN_RUNNER"], "jobs": "20"})
+          if on("BUILD_LINUX_X64", True):
+              items.append({"id": "linux-x64", "os": "linux", "arch": "x64", "runner": os.environ["LINUX_RUNNER"], "jobs": "28"})
+          if on("BUILD_LINUX_ARM64", False):
+              items.append({"id": "linux-arm64", "os": "linux", "arch": "arm64", "runner": os.environ["LINUX_RUNNER"], "jobs": "28"})
+          if on("BUILD_MAC_ARM64", True):
+              items.append({"id": "darwin-arm64", "os": "darwin", "arch": "arm64", "runner": os.environ["MAC_RUNNER"], "jobs": "12"})
+          if on("BUILD_MAC_X64", False):
+              items.append({"id": "darwin-x64", "os": "darwin", "arch": "x64", "runner": os.environ["MAC_RUNNER"], "jobs": "12"})
+          m = json.dumps({"include": items})
+          print("Matrix:", m)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"matrix={m}\n")
+          PY
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - id: win32-x64
-            os: win32
-            arch: x64
-            runner: ${{ inputs.win_runner || 'electron-win-32core' }}
-            enabled: ${{ github.event_name == 'push' || inputs.build_win_x64 }}
-            jobs: "20"
-          - id: linux-x64
-            os: linux
-            arch: x64
-            runner: ${{ inputs.linux_runner || 'electron-linux-32core' }}
-            enabled: ${{ github.event_name == 'push' || inputs.build_linux_x64 }}
-            jobs: "28"
-          - id: darwin-arm64
-            os: darwin
-            arch: arm64
-            runner: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
-            enabled: ${{ github.event_name == 'push' || inputs.build_mac_arm64 }}
-            jobs: "12"
-          - id: darwin-x64
-            os: darwin
-            arch: x64
-            runner: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
-            enabled: ${{ inputs.build_mac_x64 == true }}
-            jobs: "12"
-
-    if: ${{ matrix.enabled }}
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
 
