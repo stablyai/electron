@@ -1,0 +1,64 @@
+From 47c5395f6828804a0376f26598ed56af7da97439 Mon Sep 17 00:00:00 2001
+From: Neil <4138956+nwparker@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 03:44:20 -0800
+Subject: [PATCH] PoC: Offload sentinel-tagged CALayer spinners to
+ CABasicAnimation
+
+---
+ .../ca_renderer_layer_tree.mm                 | 31 +++++++++++++++++--
+ 1 file changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm b/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
+index d0def9f..0a95739 100644
+--- a/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
++++ b/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
+@@ -1301,10 +1301,20 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
+     if (type_ != CALayerType::kVideo)
+       ca_layer_.contentsRect = contents_rect_.ToCGRect();
+   }
+-  if (update_rect) {
++  const bool poc_native_spin = (opacity_ >= 0.9955f && opacity_ <= 0.9965f);
++  if (update_rect || update_opacity) {
+     gfx::RectF dip_rect = gfx::RectF(rect_);
+     dip_rect.Scale(1 / tree()->scale_factor_);
+-    ca_layer_.position = CGPointMake(dip_rect.x(), dip_rect.y());
++    if (poc_native_spin) {
++      ca_layer_.anchorPoint = CGPointMake(0.5, 0.5);
++      ca_layer_.position = CGPointMake(dip_rect.x() + dip_rect.width() * 0.5f,
++                                       dip_rect.y() + dip_rect.height() * 0.5f);
++    } else {
++      if (!CGPointEqualToPoint(ca_layer_.anchorPoint, CGPointZero)) {
++        ca_layer_.anchorPoint = CGPointZero;
++      }
++      ca_layer_.position = CGPointMake(dip_rect.x(), dip_rect.y());
++    }
+     ca_layer_.bounds = CGRectMake(0, 0, dip_rect.width(), dip_rect.height());
+   }
+   if (update_background_color) {
+@@ -1324,7 +1334,22 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
+     ca_layer_.edgeAntialiasingMask = ca_edge_aa_mask_;
+   }
+   if (update_opacity) {
+-    ca_layer_.opacity = opacity_;
++    ca_layer_.opacity = poc_native_spin ? 1.0f : opacity_;
++  }
++  if (poc_native_spin) {
++    if (![ca_layer_ animationForKey:@"poc_native_spin"]) {
++      CABasicAnimation* anim =
++          [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
++      anim.fromValue = @(0.0);
++      anim.toValue = @(6.283185307179586);
++      anim.duration = 1.0;
++      anim.repeatCount = HUGE_VALF;
++      anim.beginTime = 0.0;
++      anim.removedOnCompletion = NO;
++      [ca_layer_ addAnimation:anim forKey:@"poc_native_spin"];
++    }
++  } else if ([ca_layer_ animationForKey:@"poc_native_spin"]) {
++    [ca_layer_ removeAnimationForKey:@"poc_native_spin"];
+   }
+   if (update_ca_filter) {
+     ca_layer_.magnificationFilter = ca_filter_;
+-- 
+2.55.0
+
