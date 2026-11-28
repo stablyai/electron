@@ -1,5 +1,41 @@
 > **Stably Fork Notice:** This repository is a fork of [electron/electron](https://github.com/electron/electron) adding **zero-CPU native OS-compositor loaders** (macOS CoreAnimation, Windows DirectComposition, and Linux Viz-only GPU offloading) with full DOM z-order support. See **[STABLY_FORK.md](STABLY_FORK.md)** for what this fork adds, measured benchmarks, and usage.
 
+
+## Cutting a Stably Release
+
+Releases are built on GitHub Actions via [`.github/workflows/release.yml`](.github/workflows/release.yml) (32-core GitHub Larger Runners for Linux/Windows, Blacksmith M4 12-vCPU for macOS, and Cloudflare R2 `sccache` for ~99% warm cache hits).
+
+### 1. Trigger a release build
+
+**Via GitHub CLI:**
+```bash
+gh workflow run release.yml --repo stablyai/electron \
+  --ref v45.4.1-native-loaders \
+  -f release_tag=v45.4.1-stably.2
+```
+
+**Or via GitHub UI:** **Actions → Release Patched Electron (Win + Linux + macOS) → Run workflow**:
+- Set `release_tag` to `v<electron-version>-stably.<N>` (e.g. `v45.4.1-stably.2`).
+- Toggle platforms (`win32-x64`, `linux-x64`, `darwin-arm64` are enabled by default; `win32-arm64`, `linux-arm64`, and `darwin-x64` cross-compile on the same runners when checked).
+- Alternatively, pushing a git tag matching `v*-stably.*` triggers the workflow automatically.
+
+When all selected targets succeed, the `publish` job generates a combined `SHASUMS256.txt` and publishes the zips to the GitHub Release for `release_tag`.
+
+### 2. Bumping upstream Electron
+
+1. Create/rebase a branch off the new upstream Electron tag (e.g. `v46.0.0-native-loaders`).
+2. Re-apply the 3 patches in `patches/chromium/` (`poc_native_ca_spinner.patch`, `poc_native_dcomp_loaders.patch`, `poc_native_linux_viz_loaders.patch`) and update `SCCACHE_S3_KEY_PREFIX` in `.github/workflows/release.yml` (e.g. `electron-v46`).
+3. Run the workflow above with `release_tag=v46.0.0-stably.1` (first build warms the R2 `sccache`; subsequent patch releases hit ~99% cache).
+
+### 3. Consuming a release in Orca
+
+```bash
+export ELECTRON_MIRROR="https://github.com/stablyai/electron/releases/download/"
+export ELECTRON_CUSTOM_DIR="v45.4.1-stably.1"
+```
+
+Runtime detection: `process.versions.nativeLoaders === "1"`. On Windows, pass `--enable-features=DelegatedCompositing:mode/full` in the main process.
+
 ---
 
 [![Electron Logo](https://electronjs.org/images/electron-logo.svg)](https://electronjs.org)
