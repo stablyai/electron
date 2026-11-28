@@ -142,6 +142,7 @@ jobs:
           BUILD_ROOT="$RUNNER_TEMP/electron-build"
           mkdir -p "$BUILD_ROOT/src"
           mv "$GITHUB_WORKSPACE/electron-fork" "$BUILD_ROOT/src/electron"
+          git -C "$BUILD_ROOT/src/electron" pack-refs --all
 
           e init --root="$BUILD_ROOT" --import=release --remote-build=none --use-https --force ci-release
 
