@@ -1,0 +1,202 @@
+name: Release Patched Electron (Win + Linux + macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g. v45.4.1-stably.1)"
+        required: true
+        default: "v45.4.1-stably.1"
+      build_win_x64:
+        description: "Build Windows x64"
+        type: boolean
+        default: true
+      build_linux_x64:
+        description: "Build Linux x64"
+        type: boolean
+        default: true
+      build_mac_arm64:
+        description: "Build macOS arm64 (Blacksmith 12vCPU)"
+        type: boolean
+        default: true
+      build_mac_x64:
+        description: "Build macOS x64 (Intel, cross-compiled on Blacksmith)"
+        type: boolean
+        default: false
+      win_runner:
+        description: "GitHub Larger Runner label for Windows x64"
+        required: true
+        default: "electron-win-32core"
+      linux_runner:
+        description: "GitHub Larger Runner label for Linux x64"
+        required: true
+        default: "electron-linux-32core"
+      mac_runner:
+        description: "Blacksmith macOS runner label (needs >= 250GB SSD)"
+        required: true
+        default: "blacksmith-12vcpu-macos-15"
+  push:
+    tags:
+      - "v*-stably.*"
+
+permissions:
+  contents: write
+
+env:
+  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+  SCCACHE_REGION: ${{ secrets.SCCACHE_REGION || 'auto' }}
+  SCCACHE_S3_KEY_PREFIX: electron-v45
+  AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: win32-x64
+            os: win32
+            arch: x64
+            runner: ${{ inputs.win_runner || 'electron-win-32core' }}
+            enabled: ${{ github.event_name == 'push' || inputs.build_win_x64 }}
+            jobs: "20"
+          - id: linux-x64
+            os: linux
+            arch: x64
+            runner: ${{ inputs.linux_runner || 'electron-linux-32core' }}
+            enabled: ${{ github.event_name == 'push' || inputs.build_linux_x64 }}
+            jobs: "28"
+          - id: darwin-arm64
+            os: darwin
+            arch: arm64
+            runner: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
+            enabled: ${{ github.event_name == 'push' || inputs.build_mac_arm64 }}
+            jobs: "12"
+          - id: darwin-x64
+            os: darwin
+            arch: x64
+            runner: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
+            enabled: ${{ inputs.build_mac_x64 == true }}
+            jobs: "12"
+
+    if: ${{ matrix.enabled }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout stablyai/electron
+        uses: actions/checkout@v4
+        with:
+          path: electron-fork
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install sccache (when SCCACHE_BUCKET is configured)
+        if: ${{ env.SCCACHE_BUCKET != '' }}
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Configure git & install @electron/build-tools
+        shell: bash
+        run: |
+          git config --global core.filemode false
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global branch.autosetuprebase always
+          npm install -g @electron/build-tools
+
+      - name: Init Electron release config & sync Chromium
+        shell: bash
+        run: |
+          BUILD_ROOT="$RUNNER_TEMP/electron-build"
+          mkdir -p "$BUILD_ROOT/src"
+          mv "$GITHUB_WORKSPACE/electron-fork" "$BUILD_ROOT/src/electron"
+
+          e init --root="$BUILD_ROOT" --import=release --remote-build=none --use-https --force ci-release
+
+          python3 - <<PY
+          import json, os, pathlib
+          cfg = pathlib.Path.home() / ".electron_build_tools/configs/evm.ci-release.json"
+          d = json.loads(cfg.read_text())
+          args = d["gen"]["args"]
+          args.extend([
+              "symbol_level = 0",
+              "blink_symbol_level = 0",
+              "v8_symbol_level = 0",
+              'target_cpu = "${{ matrix.arch }}"',
+          ])
+          if os.environ.get("SCCACHE_BUCKET"):
+              args.append('cc_wrapper = "sccache"')
+          cfg.write_text(json.dumps(d, indent=2))
+          print("GN args:", args)
+          PY
+
+          e sync --no-history --no-rebase
+          e patches apply
+
+      - name: Start sccache server
+        if: ${{ env.SCCACHE_BUCKET != '' }}
+        shell: bash
+        run: |
+          sccache --start-server || true
+          sccache --zero-stats || true
+
+      - name: Build electron_dist_zip
+        shell: bash
+        run: |
+          e build electron:electron_dist_zip -- -j ${{ matrix.jobs }}
+
+      - name: Show sccache stats
+        if: ${{ always() && env.SCCACHE_BUCKET != '' }}
+        shell: bash
+        run: sccache --show-stats || true
+
+      - name: Stage release zip
+        shell: bash
+        run: |
+          TAG="${{ inputs.release_tag || github.ref_name }}"
+          VER="${TAG#v}"
+          BASE_VER="${VER%%-*}"
+          OUT_ZIP="$GITHUB_WORKSPACE/electron-v${BASE_VER}-${{ matrix.id }}.zip"
+          cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" "$OUT_ZIP"
+          ls -lh "$OUT_ZIP"
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-${{ matrix.id }}
+          path: electron-*.zip
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built zips
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHASUMS256.txt
+        run: |
+          cd dist
+          sha256sum electron-*.zip > SHASUMS256.txt
+          cat SHASUMS256.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "${{ github.repository }}" \
+              --title "Electron $TAG (Zero-CPU Native Loaders)" \
+              --notes "Patched Electron release with native OS-compositor loaders (macOS CoreAnimation, Windows DirectComposition, Linux Viz-only). See STABLY_FORK.md."
+          gh release upload "$TAG" dist/electron-*.zip dist/SHASUMS256.txt --repo "${{ github.repository }}" --clobber
