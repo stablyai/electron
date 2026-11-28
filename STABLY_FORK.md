@@ -52,3 +52,7 @@ Triggered by narrow sentinel `opacity` values on promoted elements (`contain: st
 
 ## Interactive Demo
 See [`poc/demo-app/`](poc/demo-app/) and [`poc/README.md`](poc/README.md) for the live showcase (including right-click HTML context menus over native loaders and an in-app CPU meter).
+
+## Caveats
+
+> **macOS `backdrop-filter` note:** Avoid placing a native loader inside an ancestor with CSS `backdrop-filter` / `backdrop-blur`. On macOS, Chromium's `CALayerOverlayProcessor` flattens blurred subtrees into a single render-pass texture, preventing individual loader `CALayer` promotion. If an overlay needs blur, apply `backdrop-filter` to a sibling background layer (e.g. a `::before` pseudo-element) rather than wrapping the loader.
