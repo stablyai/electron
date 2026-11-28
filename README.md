@@ -32,6 +32,7 @@ When all selected targets succeed, the `publish` job generates a combined `SHASU
 ```bash
 export ELECTRON_MIRROR="https://github.com/stablyai/electron/releases/download/"
 export ELECTRON_CUSTOM_DIR="v45.4.1-stably.1"
+export electron_use_remote_checksums=1
 ```
 
 Runtime detection: `process.versions.nativeLoaders === "1"`. On Windows, pass `--enable-features=DelegatedCompositing:mode/full` in the main process.
