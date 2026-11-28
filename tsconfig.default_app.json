@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "default_app",
+    "module": "ESNext",
+    "moduleResolution": "bundler"
+  },
+  "include": [
+    "default_app",
+    "typings"
+  ]
+}

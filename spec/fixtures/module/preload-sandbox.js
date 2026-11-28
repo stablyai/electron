@@ -1,0 +1,70 @@
+(function () {
+  const { ipcRenderer } = require('electron');
+  window.ipcRenderer = ipcRenderer;
+  window.require = require;
+
+  function invoke(code) {
+    try {
+      return code();
+    } catch {
+      return null;
+    }
+  }
+
+  process.once('loaded', () => {
+    ipcRenderer.send('process-loaded');
+  });
+
+  if (location.protocol === 'file:') {
+    window.test = 'preload';
+    window.process = process;
+    if (process.env.sandboxmain) {
+      window.test = {
+        osSandbox: !process.argv.includes('--no-sandbox'),
+        hasCrash: typeof process.crash === 'function',
+        hasHang: typeof process.hang === 'function',
+        creationTime: invoke(() => process.getCreationTime()),
+        heapStatistics: invoke(() => process.getHeapStatistics()),
+        blinkMemoryInfo: invoke(() => process.getBlinkMemoryInfo()),
+        processMemoryInfo: invoke(() => (process.getProcessMemoryInfo() ? {} : null)),
+        systemMemoryInfo: invoke(() => process.getSystemMemoryInfo()),
+        systemVersion: invoke(() => process.getSystemVersion()),
+        cpuUsage: invoke(() => process.getCPUUsage()),
+        uptime: invoke(() => process.uptime()),
+        // Node.js module shims and globals are not provided to sandboxed preloads.
+        requirableNodeModules: ['events', 'node:events', 'timers', 'node:timers', 'url', 'node:url'].filter(
+          (name) => invoke(() => require(name)) !== null
+        ),
+        typeofBuffer: typeof Buffer,
+        typeofSetImmediate: typeof setImmediate,
+        typeofClearImmediate: typeof clearImmediate,
+        typeofGlobal: typeof global,
+        env: process.env,
+        execPath: process.execPath,
+        pid: process.pid,
+        arch: process.arch,
+        platform: process.platform,
+        sandboxed: process.sandboxed,
+        contextIsolated: process.contextIsolated,
+        type: process.type,
+        version: process.version,
+        versions: process.versions,
+        contextId: process.contextId
+      };
+    }
+  } else if (location.href !== 'about:blank') {
+    addEventListener('DOMContentLoaded', () => {
+      ipcRenderer.on('touch-the-opener', () => {
+        let errorMessage = null;
+        try {
+          // oxlint-disable-next-line @typescript-eslint/no-unused-vars
+          const openerDoc = opener.document;
+        } catch (error) {
+          errorMessage = error.message;
+        }
+        ipcRenderer.send('answer', errorMessage);
+      });
+      ipcRenderer.send('child-loaded', window.opener == null, document.body.innerHTML, location.href);
+    });
+  }
+})();
