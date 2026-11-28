@@ -163,7 +163,6 @@ jobs:
           PY
 
           e sync --no-history --no-rebase
-          e patches apply
 
       - name: Start sccache server
         if: ${{ env.SCCACHE_BUCKET != '' }}
