@@ -1,3 +1,7 @@
+> **Stably Fork Notice:** This repository is a fork of [electron/electron](https://github.com/electron/electron) adding **zero-CPU native OS-compositor loaders** (macOS CoreAnimation, Windows DirectComposition, and Linux Viz-only GPU offloading) with full DOM z-order support. See **[STABLY_FORK.md](STABLY_FORK.md)** for what this fork adds, measured benchmarks, and usage.
+
+---
+
 [![Electron Logo](https://electronjs.org/images/electron-logo.svg)](https://electronjs.org)
 
 [![GitHub Actions Build Status](https://github.com/electron/electron/actions/workflows/build.yml/badge.svg)](https://github.com/electron/electron/actions/workflows/build.yml)
