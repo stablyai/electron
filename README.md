@@ -37,6 +37,8 @@ export electron_use_remote_checksums=1
 
 Runtime detection: `process.versions.nativeLoaders === "1"`. On Windows, pass `--enable-features=DelegatedCompositing:mode/full` in the main process.
 
+> **macOS `backdrop-filter` note:** Avoid placing a native loader inside an ancestor with CSS `backdrop-filter` / `backdrop-blur`. On macOS, Chromium's `CALayerOverlayProcessor` flattens blurred subtrees into a single render-pass texture, preventing individual loader `CALayer` promotion. If an overlay needs blur, apply `backdrop-filter` to a sibling background layer (e.g. a `::before` pseudo-element) rather than wrapping the loader.
+
 ---
 
 [![Electron Logo](https://electronjs.org/images/electron-logo.svg)](https://electronjs.org)
