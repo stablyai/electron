@@ -1,16 +1,16 @@
-From c2c421cad90a39eba7baf456002cad1982e366e5 Mon Sep 17 00:00:00 2001
+From 0e9572ab9a6a55f5bed6081fd14b2a23c2428e30 Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
-Date: Fri, 27 Nov 2026 21:59:49 -0800
-Subject: [PATCH] PoC: Linux Viz-only GPU-process loader animation (0% Renderer
- CPU)
+Date: Sat, 28 Nov 2026 01:29:47 -0800
+Subject: [PATCH] feat(linux): v1 Viz-only GPU-process loaders (7 primitives +
+ speed tiers)
 
 ---
- components/viz/service/display/display.cc | 85 +++++++++++++++++++++++
- components/viz/service/display/display.h  |  5 ++
- 2 files changed, 90 insertions(+)
+ components/viz/service/display/display.cc | 110 ++++++++++++++++++++++
+ components/viz/service/display/display.h  |   5 +
+ 2 files changed, 115 insertions(+)
 
 diff --git a/components/viz/service/display/display.cc b/components/viz/service/display/display.cc
-index 366fa5b..dd0b216 100644
+index 366fa5b..29cee4b 100644
 --- a/components/viz/service/display/display.cc
 +++ b/components/viz/service/display/display.cc
 @@ -7,6 +7,7 @@
@@ -21,76 +21,101 @@ index 366fa5b..dd0b216 100644
  #include <cstdint>
  #include <deque>
  #include <limits>
-@@ -926,6 +927,81 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+@@ -926,6 +927,106 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
      last_render_pass.damage_rect = last_render_pass.output_rect;
      frame.surface_damage_rect_list_.push_back(last_render_pass.damage_rect);
    }
 +#if BUILDFLAG(IS_LINUX)
-+  bool has_poc_loader = false;
-+  gfx::Rect poc_damage_rect;
-+  const double poc_t_sec =
++  bool has_nl = false;
++  gfx::Rect nl_damage_rect;
++  const double nl_t =
 +      (base::TimeTicks::Now() - base::TimeTicks()).InSecondsF();
 +  for (auto& pass : frame.render_pass_list) {
 +    for (SharedQuadState* sqs : pass->shared_quad_state_list) {
 +      const float op = sqs->opacity;
-+      const bool poc_spin = (op >= 0.9955f && op <= 0.9965f);
-+      const bool poc_grid = (op >= 0.9905f && op <= 0.9949f);
-+      const bool poc_bars = (op >= 0.9855f && op <= 0.9899f);
-+      const bool poc_dots = (op >= 0.9805f && op <= 0.9849f);
-+      if (!(poc_spin || poc_grid || poc_bars || poc_dots)) {
++      const bool nl_spin = (op >= 0.9958f && op <= 0.9966f);
++      const bool nl_grid = (op >= 0.9908f && op <= 0.9944f);
++      const bool nl_bars = (op >= 0.9858f && op <= 0.9894f);
++      const bool nl_dots = (op >= 0.9808f && op <= 0.9844f);
++      const bool nl_pulse = (op >= 0.9778f && op <= 0.9786f);
++      const bool nl_shimmer = (op >= 0.9748f && op <= 0.9756f);
++      const bool nl_sprite = (op >= 0.9718f && op <= 0.9726f);
++      if (!(nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse ||
++            nl_shimmer || nl_sprite)) {
 +        continue;
 +      }
-+      has_poc_loader = true;
++      has_nl = true;
 +      const gfx::RectF layer_f(sqs->quad_layer_rect);
-+      const gfx::Rect pre_bounds =
-+          cc::MathUtil::MapEnclosingClippedRect(sqs->quad_to_target_transform,
-+                                                sqs->quad_layer_rect);
-+      if (poc_spin) {
++      const gfx::Rect pre_bounds = cc::MathUtil::MapEnclosingClippedRect(
++          sqs->quad_to_target_transform, sqs->quad_layer_rect);
++      const float cx = layer_f.x() + layer_f.width() * 0.5f;
++      const float cy = layer_f.y() + layer_f.height() * 0.5f;
++      if (nl_spin) {
 +        sqs->opacity = 1.0f;
-+        const double angle = std::fmod(poc_t_sec * 400.0, 360.0);
-+        const float cx = layer_f.x() + layer_f.width() * 0.5f;
-+        const float cy = layer_f.y() + layer_f.height() * 0.5f;
++        const double dur = (op < 0.9961f) ? 0.65 : (op < 0.9963f) ? 0.95 : 1.50;
 +        gfx::Transform rot;
 +        rot.Translate(cx, cy);
-+        rot.Rotate(angle);
++        rot.Rotate(std::fmod((nl_t / dur) * 360.0, 360.0));
 +        rot.Translate(-cx, -cy);
 +        sqs->quad_to_target_transform.PreConcat(rot);
-+      } else if (poc_grid) {
-+        const double phase = (op - 0.9905) * 80000.0 * (3.141592653589793 / 180.0);
++      } else if (nl_grid) {
++        const double phase = ((op - 0.9910) / 0.0032) * 6.283185307179586;
 +        sqs->opacity =
-+            static_cast<float>(0.575 + 0.425 * std::sin(poc_t_sec * 5.34 + phase));
-+      } else if (poc_bars) {
++            static_cast<float>(0.575 + 0.425 * std::sin(nl_t * 5.34 + phase));
++      } else if (nl_bars) {
 +        sqs->opacity = 1.0f;
-+        const double phase = (op - 0.9855) * 80000.0 * (3.141592653589793 / 180.0);
++        const double phase = ((op - 0.9860) / 0.0032) * 6.283185307179586;
 +        const float sy =
-+            static_cast<float>(0.625 + 0.375 * std::sin(poc_t_sec * 6.91 + phase));
-+        const float cx = layer_f.x() + layer_f.width() * 0.5f;
-+        const float cy = layer_f.y() + layer_f.height() * 0.5f;
++            static_cast<float>(0.625 + 0.375 * std::sin(nl_t * 6.91 + phase));
 +        gfx::Transform sc;
 +        sc.Translate(cx, cy);
 +        sc.Scale(1.0f, sy);
 +        sc.Translate(-cx, -cy);
 +        sqs->quad_to_target_transform.PreConcat(sc);
-+      } else if (poc_dots) {
++      } else if (nl_dots) {
 +        sqs->opacity = 1.0f;
-+        const double phase = (op - 0.9805) * 80000.0 * (3.141592653589793 / 180.0);
-+        const float dy = static_cast<float>(6.0 * std::sin(poc_t_sec * 7.54 + phase));
++        const double phase = ((op - 0.9810) / 0.0032) * 6.283185307179586;
 +        gfx::Transform tr;
-+        tr.Translate(0.0f, dy);
++        tr.Translate(0.0f, static_cast<float>(6.0 * std::sin(nl_t * 7.54 + phase)));
++        sqs->quad_to_target_transform.PreConcat(tr);
++      } else if (nl_pulse) {
++        const double dur = (op < 0.9781f) ? 0.9 : (op < 0.9783f) ? 1.3 : 2.0;
++        const double p = std::fmod(nl_t, dur) / dur;
++        const float s = static_cast<float>(0.4 + 0.95 * p);
++        sqs->opacity = static_cast<float>(0.9 * (1.0 - p));
++        gfx::Transform sc;
++        sc.Translate(cx, cy);
++        sc.Scale(s, s);
++        sc.Translate(-cx, -cy);
++        sqs->quad_to_target_transform.PreConcat(sc);
++      } else if (nl_shimmer) {
++        sqs->opacity = 1.0f;
++        const double dur = (op < 0.9751f) ? 0.8 : (op < 0.9753f) ? 1.2 : 1.8;
++        const double p = std::fmod(nl_t, dur) / dur;
++        const float dx = static_cast<float>(-layer_f.width() + layer_f.width() * 3.5 * p);
++        gfx::Transform tr;
++        tr.Translate(dx, 0.0f);
++        sqs->quad_to_target_transform.PreConcat(tr);
++      } else if (nl_sprite) {
++        sqs->opacity = 1.0f;
++        const int frames = (op < 0.9721f) ? 8 : (op < 0.9723f) ? 10 : 12;
++        const int idx = static_cast<int>(nl_t * 10.0) % frames;
++        const float fw = layer_f.width() / frames;
++        gfx::Transform tr;
++        tr.Translate(-idx * fw, 0.0f);
 +        sqs->quad_to_target_transform.PreConcat(tr);
 +      }
-+      gfx::Rect post_bounds =
-+          cc::MathUtil::MapEnclosingClippedRect(sqs->quad_to_target_transform,
-+                                                sqs->quad_layer_rect);
++      gfx::Rect post_bounds = cc::MathUtil::MapEnclosingClippedRect(
++          sqs->quad_to_target_transform, sqs->quad_layer_rect);
 +      post_bounds.Union(pre_bounds);
 +      post_bounds.Inset(-8);
-+      poc_damage_rect.Union(post_bounds);
++      nl_damage_rect.Union(post_bounds);
 +    }
 +  }
-+  if (has_poc_loader) {
-+    poc_damage_rect.Intersect(last_render_pass.output_rect);
-+    last_render_pass.damage_rect.Union(poc_damage_rect);
-+    frame.surface_damage_rect_list_.push_back(poc_damage_rect);
++  if (has_nl) {
++    nl_damage_rect.Intersect(last_render_pass.output_rect);
++    last_render_pass.damage_rect.Union(nl_damage_rect);
++    frame.surface_damage_rect_list_.push_back(nl_damage_rect);
 +    if (visible_ && current_task_runner_ && !poc_loader_timer_.IsRunning()) {
 +      poc_loader_timer_.Start(
 +          FROM_HERE, base::Milliseconds(50),
@@ -103,7 +128,7 @@ index 366fa5b..dd0b216 100644
    surface_size = last_render_pass.output_rect.size();
    have_damage = !last_render_pass.damage_rect.size().IsEmpty();
  
-@@ -1510,4 +1586,13 @@ void Display::ResetDisplayClientForTesting(DisplayClient* old_client) {
+@@ -1510,4 +1611,13 @@ void Display::ResetDisplayClientForTesting(DisplayClient* old_client) {
    client_ = nullptr;
  }
  

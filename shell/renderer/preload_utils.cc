@@ -243,6 +243,7 @@ v8::Local<v8::Value> BuildVersions(v8::Isolate* isolate) {
       versions.SetReadOnly(key, value);
   }
   versions.SetReadOnly(ELECTRON_PROJECT_NAME, ELECTRON_VERSION_STRING);
+  versions.SetReadOnly("nativeLoaders", "1");
   versions.SetReadOnly("chrome", CHROME_VERSION_STRING);
 #if BUILDFLAG(HAS_VENDOR_VERSION)
   versions.SetReadOnly(BUILDFLAG(VENDOR_VERSION_NAME),

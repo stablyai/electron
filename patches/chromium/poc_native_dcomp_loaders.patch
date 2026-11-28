@@ -1,31 +1,36 @@
-From b2f0f18cfdb937be70e13927933d862319b05623 Mon Sep 17 00:00:00 2001
+From e0aa035bf6d3b33d9cee95a2ff61baae9199ba7e Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
-Date: Fri, 27 Nov 2026 17:55:33 -0800
-Subject: [PATCH] PoC: Offload sentinel-tagged DComp loaders to
- IDCompositionAnimation
+Date: Sat, 28 Nov 2026 01:29:47 -0800
+Subject: [PATCH] feat(win): v1 native DirectComposition loaders (7 primitives
+ + speed tiers)
 
 ---
- ui/gl/dc_layer_tree.cc | 102 ++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 96 insertions(+), 6 deletions(-)
+ ui/gl/dc_layer_tree.cc | 196 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 183 insertions(+), 13 deletions(-)
 
 diff --git a/ui/gl/dc_layer_tree.cc b/ui/gl/dc_layer_tree.cc
-index 8352e03..bcfe440 100644
+index 8352e03..f738888 100644
 --- a/ui/gl/dc_layer_tree.cc
 +++ b/ui/gl/dc_layer_tree.cc
-@@ -475,8 +475,30 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -475,8 +475,50 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
      }
    }
  
-+  const bool poc_spin = (opacity_ >= 0.9955f && opacity_ <= 0.9965f);
-+  const bool poc_grid = (opacity_ >= 0.9905f && opacity_ <= 0.9949f);
-+  const bool poc_bars = (opacity_ >= 0.9855f && opacity_ <= 0.9899f);
-+  const bool poc_dots = (opacity_ >= 0.9805f && opacity_ <= 0.9849f);
-+  const bool poc_any = poc_spin || poc_grid || poc_bars || poc_dots;
++  const bool nl_spin = (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
++  const bool nl_grid = (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
++  const bool nl_bars = (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
++  const bool nl_dots = (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
++  const bool nl_pulse = (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
++  const bool nl_shimmer = (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
++  const bool nl_sprite = (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
++  const bool nl_any =
++      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer ||
++      nl_sprite;
 +
    if (opacity_changed) {
 -    if (opacity_ != 1) {
-+    if (poc_grid) {
-+      const float phase_deg = (opacity_ - 0.9905f) * 80000.0f;
++    if (nl_grid) {
++      const float phase_deg = ((opacity_ - 0.9910f) / 0.0032f) * 360.0f;
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
@@ -35,7 +40,22 @@ index 8352e03..bcfe440 100644
 +      CHECK_EQ(hr, S_OK);
 +      hr = clip_visual_->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER);
 +      CHECK_EQ(hr, S_OK);
-+    } else if (poc_any) {
++    } else if (nl_pulse) {
++      const double dur = (opacity_ < 0.9781f) ? 0.9
++                         : (opacity_ < 0.9783f) ? 1.3
++                                                : 2.0;
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      hr = anim->AddCubic(0.0, 0.9f, static_cast<float>(-0.9 / dur), 0.0f, 0.0f);
++      CHECK_EQ(hr, S_OK);
++      hr = anim->AddRepeat(dur, dur);
++      CHECK_EQ(hr, S_OK);
++      hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(anim.Get());
++      CHECK_EQ(hr, S_OK);
++      hr = clip_visual_->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER);
++      CHECK_EQ(hr, S_OK);
++    } else if (nl_any) {
 +      hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(1.0f);
 +      CHECK_EQ(hr, S_OK);
 +      hr = clip_visual_->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_MULTIPLY);
@@ -44,7 +64,7 @@ index 8352e03..bcfe440 100644
        hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(opacity_);
        CHECK_EQ(hr, S_OK);
  
-@@ -576,7 +598,8 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -576,7 +618,8 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
      CHECK_EQ(hr, S_OK);
    }
  
@@ -54,7 +74,13 @@ index 8352e03..bcfe440 100644
      if (content_rect_.Contains(gfx::RectF(image_size_))) {
        // No need to set clip to content if the whole image is inside the content
        // rect region.
-@@ -597,17 +620,72 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -591,36 +634,163 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+       CHECK_EQ(hr, S_OK);
+     }
+ 
+-    // Transform the (clipped) content so that it fills |quad_rect_|'s bounds.
+-    // |quad_rect_|'s offset is handled below, so we exclude it from the matrix.
+     const bool needs_offset = !content_rect_.OffsetFromOrigin().IsZero();
      const bool needs_scale =
          static_cast<float>(quad_rect_.width()) != content_rect_.width() ||
          static_cast<float>(quad_rect_.height()) != content_rect_.height();
@@ -71,7 +97,7 @@ index 8352e03..bcfe440 100644
            D2D1::Matrix3x2F::Scale(scale_x, scale_y);
 +    }
 +
-+    if (poc_spin || poc_bars) {
++    if (nl_spin || nl_bars || nl_pulse) {
 +      Microsoft::WRL::ComPtr<IDCompositionMatrixTransform> base_xf;
 +      hr = dcomp_device->CreateMatrixTransform(&base_xf);
 +      CHECK_EQ(hr, S_OK);
@@ -79,37 +105,67 @@ index 8352e03..bcfe440 100644
 +      CHECK_EQ(hr, S_OK);
 +
 +      Microsoft::WRL::ComPtr<IDCompositionTransform> anim_xf;
-+      if (poc_spin) {
++      const float cx = static_cast<float>(quad_rect_.width()) * 0.5f;
++      const float cy = static_cast<float>(quad_rect_.height()) * 0.5f;
++      if (nl_spin) {
++        const double dur = (opacity_ < 0.9961f) ? 0.65
++                           : (opacity_ < 0.9963f) ? 0.95
++                                                  : 1.50;
 +        Microsoft::WRL::ComPtr<IDCompositionRotateTransform> rot;
 +        hr = dcomp_device->CreateRotateTransform(&rot);
 +        CHECK_EQ(hr, S_OK);
-+        hr = rot->SetCenterX(static_cast<float>(quad_rect_.width()) * 0.5f);
++        hr = rot->SetCenterX(cx);
 +        CHECK_EQ(hr, S_OK);
-+        hr = rot->SetCenterY(static_cast<float>(quad_rect_.height()) * 0.5f);
++        hr = rot->SetCenterY(cy);
 +        CHECK_EQ(hr, S_OK);
 +        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +        hr = dcomp_device->CreateAnimation(&anim);
 +        CHECK_EQ(hr, S_OK);
-+        hr = anim->AddCubic(0.0, 0.0f, 400.0f, 0.0f, 0.0f);
++        hr = anim->AddCubic(0.0, 0.0f, static_cast<float>(360.0 / dur), 0.0f,
++                            0.0f);
 +        CHECK_EQ(hr, S_OK);
-+        hr = anim->AddRepeat(0.9, 0.9);
++        hr = anim->AddRepeat(dur, dur);
 +        CHECK_EQ(hr, S_OK);
 +        hr = rot->SetAngle(anim.Get());
 +        CHECK_EQ(hr, S_OK);
 +        anim_xf = rot;
-+      } else {
-+        const float phase_deg = (opacity_ - 0.9855f) * 80000.0f;
++      } else if (nl_bars) {
++        const float phase_deg = ((opacity_ - 0.9860f) / 0.0032f) * 360.0f;
 +        Microsoft::WRL::ComPtr<IDCompositionScaleTransform> sc;
 +        hr = dcomp_device->CreateScaleTransform(&sc);
 +        CHECK_EQ(hr, S_OK);
-+        hr = sc->SetCenterX(static_cast<float>(quad_rect_.width()) * 0.5f);
++        hr = sc->SetCenterX(cx);
 +        CHECK_EQ(hr, S_OK);
-+        hr = sc->SetCenterY(static_cast<float>(quad_rect_.height()) * 0.5f);
++        hr = sc->SetCenterY(cy);
 +        CHECK_EQ(hr, S_OK);
 +        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +        hr = dcomp_device->CreateAnimation(&anim);
 +        CHECK_EQ(hr, S_OK);
 +        hr = anim->AddSinusoidal(0.0, 0.625f, 0.375f, 1.1f, phase_deg);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetScaleY(anim.Get());
++        CHECK_EQ(hr, S_OK);
++        anim_xf = sc;
++      } else {
++        const double dur = (opacity_ < 0.9781f) ? 0.9
++                           : (opacity_ < 0.9783f) ? 1.3
++                                                  : 2.0;
++        Microsoft::WRL::ComPtr<IDCompositionScaleTransform> sc;
++        hr = dcomp_device->CreateScaleTransform(&sc);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetCenterX(cx);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetCenterY(cy);
++        CHECK_EQ(hr, S_OK);
++        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++        hr = dcomp_device->CreateAnimation(&anim);
++        CHECK_EQ(hr, S_OK);
++        hr = anim->AddCubic(0.0, 0.4f, static_cast<float>(0.95 / dur), 0.0f,
++                            0.0f);
++        CHECK_EQ(hr, S_OK);
++        hr = anim->AddRepeat(dur, dur);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetScaleX(anim.Get());
 +        CHECK_EQ(hr, S_OK);
 +        hr = sc->SetScaleY(anim.Get());
 +        CHECK_EQ(hr, S_OK);
@@ -129,14 +185,55 @@ index 8352e03..bcfe440 100644
        CHECK_EQ(hr, S_OK);
      } else {
        hr = content_visual_->SetTransform(nullptr);
-@@ -619,8 +697,20 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
-     // their target space.
-     hr = content_visual_->SetOffsetX(quad_rect_.x());
-     CHECK_EQ(hr, S_OK);
+       CHECK_EQ(hr, S_OK);
+     }
+ 
+-    // Visual offset is applied after transform so it is affected by the
+-    // transform, which is consistent with how the compositor maps quad rects to
+-    // their target space.
+-    hr = content_visual_->SetOffsetX(quad_rect_.x());
+-    CHECK_EQ(hr, S_OK);
 -    hr = content_visual_->SetOffsetY(quad_rect_.y());
 -    CHECK_EQ(hr, S_OK);
-+    if (poc_dots) {
-+      const float phase_deg = (opacity_ - 0.9805f) * 80000.0f;
++    if (nl_shimmer) {
++      const double dur = (opacity_ < 0.9751f) ? 0.8
++                         : (opacity_ < 0.9753f) ? 1.2
++                                                : 1.8;
++      const float w = static_cast<float>(quad_rect_.width());
++      const float x0 = static_cast<float>(quad_rect_.x()) - w;
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      hr = anim->AddCubic(0.0, x0, static_cast<float>((w * 3.5) / dur), 0.0f,
++                          0.0f);
++      CHECK_EQ(hr, S_OK);
++      hr = anim->AddRepeat(dur, dur);
++      CHECK_EQ(hr, S_OK);
++      hr = content_visual_->SetOffsetX(anim.Get());
++      CHECK_EQ(hr, S_OK);
++    } else if (nl_sprite) {
++      const int frames =
++          (opacity_ < 0.9721f) ? 8 : (opacity_ < 0.9723f) ? 10 : 12;
++      const float fw = static_cast<float>(quad_rect_.width()) / frames;
++      const float x0 = static_cast<float>(quad_rect_.x());
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      for (int i = 0; i < frames; ++i) {
++        hr = anim->AddCubic(i * 0.1, x0 - i * fw, 0.0f, 0.0f, 0.0f);
++        CHECK_EQ(hr, S_OK);
++      }
++      hr = anim->AddRepeat(frames * 0.1, frames * 0.1);
++      CHECK_EQ(hr, S_OK);
++      hr = content_visual_->SetOffsetX(anim.Get());
++      CHECK_EQ(hr, S_OK);
++    } else {
++      hr = content_visual_->SetOffsetX(quad_rect_.x());
++      CHECK_EQ(hr, S_OK);
++    }
++
++    if (nl_dots) {
++      const float phase_deg = ((opacity_ - 0.9810f) / 0.0032f) * 360.0f;
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
