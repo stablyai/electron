@@ -32,6 +32,8 @@ jobs:
 
       - name: Install & build
         run: |
+          npm install -g npm@latest
+          npm --version
           npm install --no-audit --no-fund
           npm run build
 
