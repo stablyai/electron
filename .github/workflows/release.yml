@@ -180,58 +180,58 @@ jobs:
           if [ "${{ matrix.os }}" = "win32" ] && [ "${{ matrix.arch }}" = "arm64" ] && [ -n "${SCCACHE_BUCKET:-}" ]; then
             # sccache misparses GCC-style -oobj/... on clang-cl .S assembly files under win32-arm64.
             # Compile a tiny Win32 CreateProcessW wrapper that bypasses sccache only for .S / -oobj/ calls.
-            cat > "$RUNNER_TEMP/sccache-wrap.c" <<'EOF'
-#define UNICODE
-#define _UNICODE
-#include <windows.h>
-#include <wchar.h>
-#include <stdlib.h>
-
-static const wchar_t* skip_argv0(const wchar_t* s) {
-  if (*s == L'"') {
-    s++;
-    while (*s && *s != L'"') s++;
-    if (*s == L'"') s++;
-  } else {
-    while (*s && *s != L' ' && *s != L'	') s++;
-  }
-  while (*s == L' ' || *s == L'	') s++;
-  return s;
-}
-
-int wmain(void) {
-  const wchar_t* raw = GetCommandLineW();
-  const wchar_t* rest = skip_argv0(raw);
-  int bypass = (wcsstr(rest, L" -oobj/") != NULL) || (wcsstr(rest, L".S") != NULL);
-  wchar_t* cmd = NULL;
-  if (bypass) {
-    cmd = _wcsdup(rest);
-  } else {
-    wchar_t sc[1024];
-    DWORD n = GetEnvironmentVariableW(L"SCCACHE_PATH", sc, 1024);
-    if (n == 0 || n >= 1024) wcscpy(sc, L"sccache");
-    size_t len = wcslen(sc) + wcslen(rest) + 8;
-    cmd = (wchar_t*)malloc(len * sizeof(wchar_t));
-    swprintf(cmd, len, L""%ls" %ls", sc, rest);
-  }
-  STARTUPINFOW si;
-  PROCESS_INFORMATION pi;
-  ZeroMemory(&si, sizeof(si));
-  ZeroMemory(&pi, sizeof(pi));
-  si.cb = sizeof(si);
-  if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
-    free(cmd);
-    return 127;
-  }
-  WaitForSingleObject(pi.hProcess, INFINITE);
-  DWORD code = 1;
-  GetExitCodeProcess(pi.hProcess, &code);
-  CloseHandle(pi.hProcess);
-  CloseHandle(pi.hThread);
-  free(cmd);
-  return (int)code;
-}
-EOF
+            cat > "$RUNNER_TEMP/sccache-wrap.c" <<'WRAP_EOF'
+          #define UNICODE
+          #define _UNICODE
+          #include <windows.h>
+          #include <wchar.h>
+          #include <stdlib.h>
+          
+          static const wchar_t* skip_argv0(const wchar_t* s) {
+          if (*s == L'"') {
+          s++;
+          while (*s && *s != L'"') s++;
+          if (*s == L'"') s++;
+          } else {
+          while (*s && *s != L' ' && *s != L'	') s++;
+          }
+          while (*s == L' ' || *s == L'	') s++;
+          return s;
+          }
+          
+          int wmain(void) {
+          const wchar_t* raw = GetCommandLineW();
+          const wchar_t* rest = skip_argv0(raw);
+          int bypass = (wcsstr(rest, L" -oobj/") != NULL) || (wcsstr(rest, L".S") != NULL);
+          wchar_t* cmd = NULL;
+          if (bypass) {
+          cmd = _wcsdup(rest);
+          } else {
+          wchar_t sc[1024];
+          DWORD n = GetEnvironmentVariableW(L"SCCACHE_PATH", sc, 1024);
+          if (n == 0 || n >= 1024) wcscpy(sc, L"sccache");
+          size_t len = wcslen(sc) + wcslen(rest) + 8;
+          cmd = (wchar_t*)malloc(len * sizeof(wchar_t));
+          swprintf(cmd, len, L""%ls" %ls", sc, rest);
+          }
+          STARTUPINFOW si;
+          PROCESS_INFORMATION pi;
+          ZeroMemory(&si, sizeof(si));
+          ZeroMemory(&pi, sizeof(pi));
+          si.cb = sizeof(si);
+          if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+          free(cmd);
+          return 127;
+          }
+          WaitForSingleObject(pi.hProcess, INFINITE);
+          DWORD code = 1;
+          GetExitCodeProcess(pi.hProcess, &code);
+          CloseHandle(pi.hProcess);
+          CloseHandle(pi.hThread);
+          free(cmd);
+          return (int)code;
+          }
+          WRAP_EOF
             "$BUILD_ROOT/src/third_party/llvm-build/Release+Asserts/bin/clang-cl.exe"               /O2 /Fe:"$RUNNER_TEMP/sccache-wrap.exe" "$RUNNER_TEMP/sccache-wrap.c" kernel32.lib
             ls -lh "$RUNNER_TEMP/sccache-wrap.exe"
           fi
