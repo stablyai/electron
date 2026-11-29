@@ -72,13 +72,13 @@ export function hasNativeLoaders(detected?: boolean): boolean {
 export function getNativeLoaderStyle(sentinelOpacity: number): {
   contain: 'strict'
   willChange: 'transform'
-  transform: 'scale(1.001, 0.999)'
+  transform: 'scale(0.999, 0.997)'
   opacity: number
 } {
   return {
     contain: 'strict',
     willChange: 'transform',
-    transform: 'scale(1.001, 0.999)',
+    transform: 'scale(0.999, 0.997)',
     opacity: sentinelOpacity
   }
 }
