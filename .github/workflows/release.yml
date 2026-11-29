@@ -36,9 +36,13 @@ on:
         required: true
         default: "electron-win-32core"
       linux_runner:
-        description: "GitHub Larger Runner label for Linux"
+        description: "GitHub Larger Runner label for Linux x64"
         required: true
         default: "electron-linux-32core"
+      linux_arm64_runner:
+        description: "GitHub Larger Runner label for Linux arm64 (native ARM)"
+        required: true
+        default: "electron-linux-32core-arm64"
       mac_runner:
         description: "Blacksmith macOS runner label (needs >= 250GB SSD)"
         required: true
@@ -76,6 +80,7 @@ jobs:
           BUILD_MAC_X64: ${{ inputs.build_mac_x64 }}
           WIN_RUNNER: ${{ inputs.win_runner || 'electron-win-32core' }}
           LINUX_RUNNER: ${{ inputs.linux_runner || 'electron-linux-32core' }}
+          LINUX_ARM64_RUNNER: ${{ inputs.linux_arm64_runner || 'electron-linux-32core-arm64' }}
           MAC_RUNNER: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
         run: |
           python3 - <<'PY'
@@ -86,15 +91,15 @@ jobs:
           items = []
           if on("BUILD_WIN_X64", True):
               items.append({"id": "win32-x64", "os": "win32", "arch": "x64", "runner": os.environ["WIN_RUNNER"], "jobs": "20"})
-          if on("BUILD_WIN_ARM64", False):
+          if on("BUILD_WIN_ARM64", True):
               items.append({"id": "win32-arm64", "os": "win32", "arch": "arm64", "runner": os.environ["WIN_RUNNER"], "jobs": "20"})
           if on("BUILD_LINUX_X64", True):
               items.append({"id": "linux-x64", "os": "linux", "arch": "x64", "runner": os.environ["LINUX_RUNNER"], "jobs": "28"})
-          if on("BUILD_LINUX_ARM64", False):
-              items.append({"id": "linux-arm64", "os": "linux", "arch": "arm64", "runner": os.environ["LINUX_RUNNER"], "jobs": "28"})
+          if on("BUILD_LINUX_ARM64", True):
+              items.append({"id": "linux-arm64", "os": "linux", "arch": "arm64", "runner": os.environ["LINUX_ARM64_RUNNER"], "jobs": "28"})
           if on("BUILD_MAC_ARM64", True):
               items.append({"id": "darwin-arm64", "os": "darwin", "arch": "arm64", "runner": os.environ["MAC_RUNNER"], "jobs": "12"})
-          if on("BUILD_MAC_X64", False):
+          if on("BUILD_MAC_X64", True):
               items.append({"id": "darwin-x64", "os": "darwin", "arch": "x64", "runner": os.environ["MAC_RUNNER"], "jobs": "12"})
           m = json.dumps({"include": items})
           print("Matrix:", m)
