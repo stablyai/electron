@@ -212,7 +212,7 @@ jobs:
           if (n == 0 || n >= 1024) wcscpy(sc, L"sccache");
           size_t len = wcslen(sc) + wcslen(rest) + 8;
           cmd = (wchar_t*)malloc(len * sizeof(wchar_t));
-          swprintf(cmd, len, L""%ls" %ls", sc, rest);
+          swprintf(cmd, len, L"%c%ls%c %ls", 34, sc, 34, rest);
           }
           STARTUPINFOW si;
           PROCESS_INFORMATION pi;
