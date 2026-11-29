@@ -232,7 +232,7 @@ jobs:
           return (int)code;
           }
           WRAP_EOF
-            "$BUILD_ROOT/src/third_party/llvm-build/Release+Asserts/bin/clang-cl.exe"               /O2 /Fe:"$RUNNER_TEMP/sccache-wrap.exe" "$RUNNER_TEMP/sccache-wrap.c" kernel32.lib
+            MSYS_NO_PATHCONV=1 "$BUILD_ROOT/src/third_party/llvm-build/Release+Asserts/bin/clang-cl.exe"               /O2 /Fe:"$RUNNER_TEMP/sccache-wrap.exe" "$RUNNER_TEMP/sccache-wrap.c" kernel32.lib
             ls -lh "$RUNNER_TEMP/sccache-wrap.exe"
           fi
 
