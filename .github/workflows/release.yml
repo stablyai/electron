@@ -40,9 +40,9 @@ on:
         required: true
         default: "electron-linux-32core"
       linux_arm64_runner:
-        description: "GitHub Larger Runner label for Linux arm64 (native ARM)"
+        description: "GitHub Larger Runner label for Linux arm64 (cross-compiled on x64; Chromium CIPD lacks linux-arm64 host tools)"
         required: true
-        default: "electron-linux-32core-arm64"
+        default: "electron-linux-32core"
       mac_runner:
         description: "Blacksmith macOS runner label (needs >= 250GB SSD)"
         required: true
@@ -80,7 +80,7 @@ jobs:
           BUILD_MAC_X64: ${{ inputs.build_mac_x64 }}
           WIN_RUNNER: ${{ inputs.win_runner || 'electron-win-32core' }}
           LINUX_RUNNER: ${{ inputs.linux_runner || 'electron-linux-32core' }}
-          LINUX_ARM64_RUNNER: ${{ inputs.linux_arm64_runner || 'electron-linux-32core-arm64' }}
+          LINUX_ARM64_RUNNER: ${{ inputs.linux_arm64_runner || 'electron-linux-32core' }}
           MAC_RUNNER: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
         run: |
           python3 - <<'PY'
