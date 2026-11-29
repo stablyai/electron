@@ -175,7 +175,7 @@ jobs:
 
           e sync --no-history --no-rebase
           if [ "${{ matrix.os }}" = "linux" ] && [ "${{ matrix.arch }}" = "arm64" ]; then
-            python3 "$BUILD_ROOT/src/build/linux/sysroot_scripts/install-sysroot.py" --arch=arm64
+            (cd "$BUILD_ROOT/src" && python3 build/linux/sysroot_scripts/install-sysroot.py --sysroots-json-path=electron/script/sysroots.json --arch=arm64)
           fi
           if [ "${{ matrix.os }}" = "win32" ] && [ "${{ matrix.arch }}" = "arm64" ] && [ -n "${SCCACHE_BUCKET:-}" ]; then
             # sccache misparses GCC-style -oobj/... on clang-cl .S assembly files under win32-arm64.
