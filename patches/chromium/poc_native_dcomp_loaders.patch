@@ -12,7 +12,7 @@ diff --git a/ui/gl/dc_layer_tree.cc b/ui/gl/dc_layer_tree.cc
 index 8352e03..f738888 100644
 --- a/ui/gl/dc_layer_tree.cc
 +++ b/ui/gl/dc_layer_tree.cc
-@@ -475,8 +475,50 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -475,8 +475,52 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
      }
    }
  
@@ -34,6 +34,7 @@ index 8352e03..f738888 100644
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +      hr = anim->AddSinusoidal(0.0, 0.575f, 0.425f, 0.85f, phase_deg);
 +      CHECK_EQ(hr, S_OK);
 +      hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(anim.Get());
@@ -47,6 +48,7 @@ index 8352e03..f738888 100644
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +      hr = anim->AddCubic(0.0, 0.9f, static_cast<float>(-0.9 / dur), 0.0f, 0.0f);
 +      CHECK_EQ(hr, S_OK);
 +      hr = anim->AddRepeat(dur, dur);
@@ -74,7 +76,7 @@ index 8352e03..f738888 100644
      if (content_rect_.Contains(gfx::RectF(image_size_))) {
        // No need to set clip to content if the whole image is inside the content
        // rect region.
-@@ -591,36 +634,163 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -591,36 +634,169 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
        CHECK_EQ(hr, S_OK);
      }
  
@@ -121,6 +123,7 @@ index 8352e03..f738888 100644
 +        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +        hr = dcomp_device->CreateAnimation(&anim);
 +        CHECK_EQ(hr, S_OK);
++        { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +        hr = anim->AddCubic(0.0, 0.0f, static_cast<float>(360.0 / dur), 0.0f,
 +                            0.0f);
 +        CHECK_EQ(hr, S_OK);
@@ -141,6 +144,7 @@ index 8352e03..f738888 100644
 +        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +        hr = dcomp_device->CreateAnimation(&anim);
 +        CHECK_EQ(hr, S_OK);
++        { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +        hr = anim->AddSinusoidal(0.0, 0.625f, 0.375f, 1.1f, phase_deg);
 +        CHECK_EQ(hr, S_OK);
 +        hr = sc->SetScaleY(anim.Get());
@@ -160,6 +164,7 @@ index 8352e03..f738888 100644
 +        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +        hr = dcomp_device->CreateAnimation(&anim);
 +        CHECK_EQ(hr, S_OK);
++        { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +        hr = anim->AddCubic(0.0, 0.4f, static_cast<float>(0.95 / dur), 0.0f,
 +                            0.0f);
 +        CHECK_EQ(hr, S_OK);
@@ -204,6 +209,7 @@ index 8352e03..f738888 100644
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +      hr = anim->AddCubic(0.0, x0, static_cast<float>((w * 3.5) / dur), 0.0f,
 +                          0.0f);
 +      CHECK_EQ(hr, S_OK);
@@ -219,6 +225,7 @@ index 8352e03..f738888 100644
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +      for (int i = 0; i < frames; ++i) {
 +        hr = anim->AddCubic(i * 0.1, x0 - i * fw, 0.0f, 0.0f, 0.0f);
 +        CHECK_EQ(hr, S_OK);
@@ -237,6 +244,7 @@ index 8352e03..f738888 100644
 +      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
 +      hr = dcomp_device->CreateAnimation(&anim);
 +      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
 +      hr = anim->AddSinusoidal(0.0, static_cast<float>(quad_rect_.y()), 6.0f,
 +                               1.2f, phase_deg);
 +      CHECK_EQ(hr, S_OK);

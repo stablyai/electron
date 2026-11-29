@@ -1,6 +1,6 @@
 {
   "name": "@stablyai/electron-native-loaders",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-CPU OS-compositor loading spinners for Electron (CoreAnimation, DirectComposition, Linux Viz) with automatic CSS fallback.",
   "license": "MIT",
   "type": "module",

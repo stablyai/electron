@@ -7,74 +7,24 @@ import {
   type SpriteFrames
 } from './protocol.js'
 
-export type NativeLoaderProps =
-  | {
-      kind: 'arc'
-      size?: number
-      color?: string
-      speed?: LoaderSpeed
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
-  | {
-      kind: 'grid'
-      rows?: number
-      cols?: number
-      cellSize?: number
-      gap?: number
-      color?: string
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
-  | {
-      kind: 'bars'
-      count?: number
-      width?: number
-      height?: number
-      color?: string
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
-  | {
-      kind: 'dots'
-      count?: number
-      size?: number
-      color?: string
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
-  | {
-      kind: 'pulse'
-      size?: number
-      color?: string
-      speed?: LoaderSpeed
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
-  | {
-      kind: 'shimmer'
-      width?: number
-      height?: number
-      color?: string
-      speed?: LoaderSpeed
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
-  | {
-      kind: 'sprite'
-      size?: number
-      frames?: SpriteFrames
-      spriteUrl: string
-      className?: string
-      forceFallback?: boolean
-      nativeSupported?: boolean
-    }
+export type NativeLoaderCommonProps = {
+  className?: string
+  forceFallback?: boolean
+  nativeSupported?: boolean
+  /** Synchronize phase across all mounted loaders (default: true). */
+  sync?: boolean
+}
+
+export type NativeLoaderProps = NativeLoaderCommonProps &
+  (
+    | { kind: 'arc'; size?: number; color?: string; speed?: LoaderSpeed }
+    | { kind: 'grid'; rows?: number; cols?: number; cellSize?: number; gap?: number; color?: string }
+    | { kind: 'bars'; count?: number; width?: number; height?: number; color?: string }
+    | { kind: 'dots'; count?: number; size?: number; color?: string }
+    | { kind: 'pulse'; size?: number; color?: string; speed?: LoaderSpeed }
+    | { kind: 'shimmer'; width?: number; height?: number; color?: string; speed?: LoaderSpeed }
+    | { kind: 'sprite'; size?: number; frames?: SpriteFrames; spriteUrl: string }
+  )
 
 const SPIN_DUR: Record<LoaderSpeed, string> = { fast: '0.65s', normal: '0.95s', slow: '1.5s' }
 const PULSE_DUR: Record<LoaderSpeed, string> = { fast: '0.9s', normal: '1.3s', slow: '2.0s' }
@@ -85,6 +35,14 @@ const BASE_PROMOTED: React.CSSProperties = {
   willChange: 'transform'
 }
 
+function anchorPhase(event: React.AnimationEvent<HTMLElement>): void {
+  const anims = event.currentTarget.getAnimations?.()
+  if (!anims) return
+  for (const a of anims) {
+    a.startTime = 0
+  }
+}
+
 /**
  * Drop-in React loader component that offloads animation to the OS compositor on Stably Electron
  * and automatically falls back to CSS animations on stock Electron and web browsers.
@@ -93,6 +51,7 @@ const BASE_PROMOTED: React.CSSProperties = {
  */
 export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
   const native = !props.forceFallback && hasNativeLoaders(props.nativeSupported)
+  const onAnimStart = !native && props.sync !== false ? anchorPhase : undefined
 
   switch (props.kind) {
     case 'arc': {
@@ -102,6 +61,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
         <span
           className={props.className}
           data-native-loader={native ? 'arc' : undefined}
+          onAnimationStart={onAnimStart}
           style={{
             display: 'inline-flex',
             width: sz,
@@ -146,6 +106,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
             return (
               <span
                 key={idx}
+                onAnimationStart={onAnimStart}
                 style={{
                   width: cell,
                   height: cell,
@@ -176,6 +137,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
           {Array.from({ length: count }, (_, i) => (
             <span
               key={i}
+              onAnimationStart={onAnimStart}
               style={{
                 width: w,
                 height: h,
@@ -204,6 +166,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
           {Array.from({ length: count }, (_, i) => (
             <span
               key={i}
+              onAnimationStart={onAnimStart}
               style={{
                 width: sz,
                 height: sz,
@@ -230,6 +193,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
           style={{ position: 'relative', display: 'inline-grid', placeItems: 'center', width: sz, height: sz }}
         >
           <span
+            onAnimationStart={onAnimStart}
             style={{
               position: 'absolute',
               inset: 0,
@@ -265,6 +229,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
           }}
         >
           <span
+            onAnimationStart={onAnimStart}
             style={{
               display: 'block',
               width: w * 0.4,
@@ -292,6 +257,7 @@ export function NativeLoader(props: NativeLoaderProps): React.JSX.Element {
           <img
             src={props.spriteUrl}
             alt=""
+            onAnimationStart={onAnimStart}
             style={{
               width: sz * frames,
               height: sz,

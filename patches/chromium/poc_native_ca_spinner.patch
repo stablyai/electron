@@ -52,7 +52,7 @@ index d0def9f..2d746d6 100644
    }
    if (update_background_color) {
      CGFloat rgba_color_components[4] = {
-@@ -1324,7 +1347,115 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
+@@ -1324,7 +1347,119 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
      ca_layer_.edgeAntialiasingMask = ca_edge_aa_mask_;
    }
    if (update_opacity) {
@@ -64,6 +64,7 @@ index d0def9f..2d746d6 100644
 +    if (update_opacity || update_rect ||
 +        ![ca_layer_ animationForKey:kNativeLoaderKey]) {
 +      [ca_layer_ removeAnimationForKey:kNativeLoaderKey];
++      const double nl_now = CACurrentMediaTime();
 +      if (nl_spin) {
 +        double dur = (opacity_ < 0.9961f) ? 0.65
 +                     : (opacity_ < 0.9963f) ? 0.95
@@ -74,11 +75,11 @@ index d0def9f..2d746d6 100644
 +        a.toValue = @(6.283185307179586);
 +        a.duration = dur;
 +        a.repeatCount = HUGE_VALF;
-+        a.beginTime = 0.0;
++        a.timeOffset = fmod(nl_now, dur);
 +        a.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:a forKey:kNativeLoaderKey];
 +      } else if (nl_grid) {
-+        double phase = ((opacity_ - 0.9910f) / 0.0032f) * 1.2;
++        double phase = fmod(nl_now + ((opacity_ - 0.9910f) / 0.0032f) * 1.2, 1.2);
 +        CABasicAnimation* a =
 +            [CABasicAnimation animationWithKeyPath:@"opacity"];
 +        a.fromValue = @(0.15);
@@ -90,7 +91,7 @@ index d0def9f..2d746d6 100644
 +        a.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:a forKey:kNativeLoaderKey];
 +      } else if (nl_bars) {
-+        double phase = ((opacity_ - 0.9860f) / 0.0032f) * 0.9;
++        double phase = fmod(nl_now + ((opacity_ - 0.9860f) / 0.0032f) * 0.9, 0.9);
 +        CABasicAnimation* a =
 +            [CABasicAnimation animationWithKeyPath:@"transform.scale.y"];
 +        a.fromValue = @(0.25);
@@ -102,7 +103,7 @@ index d0def9f..2d746d6 100644
 +        a.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:a forKey:kNativeLoaderKey];
 +      } else if (nl_dots) {
-+        double phase = ((opacity_ - 0.9810f) / 0.0032f) * 0.84;
++        double phase = fmod(nl_now + ((opacity_ - 0.9810f) / 0.0032f) * 0.84, 0.84);
 +        CABasicAnimation* a =
 +            [CABasicAnimation animationWithKeyPath:@"position.y"];
 +        a.fromValue = @(nl_dip_rect.y() - 6.0);
@@ -131,6 +132,7 @@ index d0def9f..2d746d6 100644
 +        g.animations = @[ sc, op ];
 +        g.duration = dur;
 +        g.repeatCount = HUGE_VALF;
++        g.timeOffset = fmod(nl_now, dur);
 +        g.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:g forKey:kNativeLoaderKey];
 +      } else if (nl_shimmer) {
@@ -143,6 +145,7 @@ index d0def9f..2d746d6 100644
 +        a.toValue = @(nl_dip_rect.x() + nl_dip_rect.width() * 2.5);
 +        a.duration = dur;
 +        a.repeatCount = HUGE_VALF;
++        a.timeOffset = fmod(nl_now, dur);
 +        a.timingFunction = [CAMediaTimingFunction
 +            functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
 +        a.removedOnCompletion = NO;
@@ -160,6 +163,7 @@ index d0def9f..2d746d6 100644
 +        k.calculationMode = kCAAnimationDiscrete;
 +        k.duration = frames * 0.1;
 +        k.repeatCount = HUGE_VALF;
++        k.timeOffset = fmod(nl_now, frames * 0.1);
 +        k.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:k forKey:kNativeLoaderKey];
 +      }
