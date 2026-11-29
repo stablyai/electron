@@ -170,6 +170,9 @@ jobs:
           PY
 
           e sync --no-history --no-rebase
+          if [ "${{ matrix.os }}" = "linux" ] && [ "${{ matrix.arch }}" = "arm64" ]; then
+            python3 "$BUILD_ROOT/src/build/linux/sysroot_scripts/install-sysroot.py" --arch=arm64
+          fi
 
       - name: Start sccache server
         if: ${{ env.SCCACHE_BUCKET != '' }}
