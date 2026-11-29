@@ -12,7 +12,15 @@ diff --git a/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm b/ui/accelerate
 index d0def9f..2d746d6 100644
 --- a/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
 +++ b/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
-@@ -1301,11 +1301,34 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
+@@ -12,6 +12,7 @@
+ #include <GLES2/gl2extchromium.h>
+ 
+ #include <array>
++#include <cmath>
+ #include <utility>
+ 
+ #include "base/apple/foundation_util.h"
+@@ -1301,11 +1302,38 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
      if (type_ != CALayerType::kVideo)
        ca_layer_.contentsRect = contents_rect_.ToCGRect();
    }
@@ -21,13 +29,17 @@ index d0def9f..2d746d6 100644
 -    dip_rect.Scale(1 / tree()->scale_factor_);
 -    ca_layer_.position = CGPointMake(dip_rect.x(), dip_rect.y());
 -    ca_layer_.bounds = CGRectMake(0, 0, dip_rect.width(), dip_rect.height());
-+  const bool nl_spin = (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
-+  const bool nl_grid = (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
-+  const bool nl_bars = (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
-+  const bool nl_dots = (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
-+  const bool nl_pulse = (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
-+  const bool nl_shimmer = (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
-+  const bool nl_sprite = (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
++  const float nl_sx = std::abs(parent_layer_->transform_.rc(0, 0));
++  const float nl_sy = std::abs(parent_layer_->transform_.rc(1, 1));
++  const float nl_ratio = (nl_sy > 1e-6f) ? (nl_sx / nl_sy) : 1.0f;
++  const bool nl_tagged = (nl_ratio >= 1.0015f && nl_ratio <= 1.0025f);
++  const bool nl_spin = nl_tagged && (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
++  const bool nl_grid = nl_tagged && (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
++  const bool nl_bars = nl_tagged && (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
++  const bool nl_dots = nl_tagged && (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
++  const bool nl_pulse = nl_tagged && (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
++  const bool nl_shimmer = nl_tagged && (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
++  const bool nl_sprite = nl_tagged && (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
 +  const bool nl_center = nl_spin || nl_bars || nl_pulse;
 +  const bool nl_any =
 +      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer ||

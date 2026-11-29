@@ -9,7 +9,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/stablyai/electron.git",
+    "url": "git+https://github.com/stablyai/electron.git",
     "directory": "packages/electron-native-loaders"
   },
   "homepage": "https://github.com/stablyai/electron#readme",

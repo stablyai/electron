@@ -55,6 +55,7 @@
   [data-native-loader],
   [data-native-loader] * {
     animation: none !important;
+    transform: none !important;
     opacity: 1 !important;
   }
 }

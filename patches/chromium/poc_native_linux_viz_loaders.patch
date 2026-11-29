@@ -21,7 +21,7 @@ index 366fa5b..29cee4b 100644
  #include <cstdint>
  #include <deque>
  #include <limits>
-@@ -926,6 +927,106 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+@@ -926,6 +927,110 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
      last_render_pass.damage_rect = last_render_pass.output_rect;
      frame.surface_damage_rect_list_.push_back(last_render_pass.damage_rect);
    }
@@ -32,14 +32,18 @@ index 366fa5b..29cee4b 100644
 +      (base::TimeTicks::Now() - base::TimeTicks()).InSecondsF();
 +  for (auto& pass : frame.render_pass_list) {
 +    for (SharedQuadState* sqs : pass->shared_quad_state_list) {
++      const float nl_sx = std::abs(sqs->quad_to_target_transform.rc(0, 0));
++      const float nl_sy = std::abs(sqs->quad_to_target_transform.rc(1, 1));
++      const float nl_ratio = (nl_sy > 1e-6f) ? (nl_sx / nl_sy) : 1.0f;
++      const bool nl_tagged = (nl_ratio >= 1.0015f && nl_ratio <= 1.0025f);
 +      const float op = sqs->opacity;
-+      const bool nl_spin = (op >= 0.9958f && op <= 0.9966f);
-+      const bool nl_grid = (op >= 0.9908f && op <= 0.9944f);
-+      const bool nl_bars = (op >= 0.9858f && op <= 0.9894f);
-+      const bool nl_dots = (op >= 0.9808f && op <= 0.9844f);
-+      const bool nl_pulse = (op >= 0.9778f && op <= 0.9786f);
-+      const bool nl_shimmer = (op >= 0.9748f && op <= 0.9756f);
-+      const bool nl_sprite = (op >= 0.9718f && op <= 0.9726f);
++      const bool nl_spin = nl_tagged && (op >= 0.9958f && op <= 0.9966f);
++      const bool nl_grid = nl_tagged && (op >= 0.9908f && op <= 0.9944f);
++      const bool nl_bars = nl_tagged && (op >= 0.9858f && op <= 0.9894f);
++      const bool nl_dots = nl_tagged && (op >= 0.9808f && op <= 0.9844f);
++      const bool nl_pulse = nl_tagged && (op >= 0.9778f && op <= 0.9786f);
++      const bool nl_shimmer = nl_tagged && (op >= 0.9748f && op <= 0.9756f);
++      const bool nl_sprite = nl_tagged && (op >= 0.9718f && op <= 0.9726f);
 +      if (!(nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse ||
 +            nl_shimmer || nl_sprite)) {
 +        continue;

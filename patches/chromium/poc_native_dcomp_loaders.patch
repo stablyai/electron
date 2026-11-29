@@ -12,17 +12,29 @@ diff --git a/ui/gl/dc_layer_tree.cc b/ui/gl/dc_layer_tree.cc
 index 8352e03..f738888 100644
 --- a/ui/gl/dc_layer_tree.cc
 +++ b/ui/gl/dc_layer_tree.cc
-@@ -475,8 +475,52 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -8,6 +8,7 @@
+ #include <d3d11_1.h>
+ #include <dxgi.h>
+ 
++#include <cmath>
+ #include <utility>
+ 
+ #include "base/check_is_test.h"
+@@ -475,8 +476,56 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
      }
    }
  
-+  const bool nl_spin = (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
-+  const bool nl_grid = (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
-+  const bool nl_bars = (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
-+  const bool nl_dots = (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
-+  const bool nl_pulse = (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
-+  const bool nl_shimmer = (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
-+  const bool nl_sprite = (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
++  const float nl_sx = std::abs(quad_to_root_transform.rc(0, 0));
++  const float nl_sy = std::abs(quad_to_root_transform.rc(1, 1));
++  const float nl_ratio = (nl_sy > 1e-6f) ? (nl_sx / nl_sy) : 1.0f;
++  const bool nl_tagged = (nl_ratio >= 1.0015f && nl_ratio <= 1.0025f);
++  const bool nl_spin = nl_tagged && (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
++  const bool nl_grid = nl_tagged && (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
++  const bool nl_bars = nl_tagged && (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
++  const bool nl_dots = nl_tagged && (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
++  const bool nl_pulse = nl_tagged && (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
++  const bool nl_shimmer = nl_tagged && (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
++  const bool nl_sprite = nl_tagged && (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
 +  const bool nl_any =
 +      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer ||
 +      nl_sprite;
