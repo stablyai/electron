@@ -288,7 +288,7 @@ jobs:
       - name: Generate SHASUMS256.txt
         run: |
           cd dist
-          sha256sum electron-*.zip > SHASUMS256.txt
+          sha256sum -b electron-*.zip > SHASUMS256.txt
           cat SHASUMS256.txt
 
       - name: Publish GitHub Release
