@@ -48,7 +48,7 @@ index a663cf7..d1dde78 100644
 +      gfx::Rect pass_damage;
 +      std::unordered_set<const SharedQuadState*> seen_sqs;
 +      for (const DrawQuad* quad : pass->quad_list) {
-+        auto* sqs = const_cast<SharedQuadState*>(quad->shared_quad_state);
++        auto* sqs = const_cast<SharedQuadState*>(quad->shared_quad_state.get());
 +        if (!sqs || !seen_sqs.insert(sqs).second) {
 +          continue;
 +        }
