@@ -1,18 +1,20 @@
-From 995925ffe3f55f8dd71d6a0d30211af561620894 Mon Sep 17 00:00:00 2001
+From 035d2d7b59580c0342858804bc5aedc08b4faca8 Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 03:39:00 -0800
 Subject: [PATCH] feat(viz): unified SkiaRenderer fallback for native loaders
  on macOS/Windows/Linux
 
+Patch-Dir: src/electron/patches/chromium
+Patch-Filename: poc_native_linux_viz_loaders.patch
 ---
- .../viz/service/display/direct_renderer.cc    | 124 ++++++++++++++++++
+ .../viz/service/display/direct_renderer.cc    | 127 ++++++++++++++++++
  .../viz/service/display/direct_renderer.h     |   2 +
- components/viz/service/display/display.cc     |  16 +++
- components/viz/service/display/display.h      |   3 +
- 4 files changed, 145 insertions(+)
+ components/viz/service/display/display.cc     |  24 +++-
+ components/viz/service/display/display.h      |   4 +
+ 4 files changed, 156 insertions(+), 1 deletion(-)
 
 diff --git a/components/viz/service/display/direct_renderer.cc b/components/viz/service/display/direct_renderer.cc
-index a663cf7..d1dde78 100644
+index a663cf755c..30e56099cd 100644
 --- a/components/viz/service/display/direct_renderer.cc
 +++ b/components/viz/service/display/direct_renderer.cc
 @@ -8,6 +8,8 @@
@@ -24,7 +26,7 @@ index a663cf7..d1dde78 100644
  #include <utility>
  #include <vector>
  
-@@ -356,6 +358,128 @@ void DirectRenderer::DrawFrame(
+@@ -356,6 +358,131 @@ void DirectRenderer::DrawFrame(
    // Only reshape when we know we are going to draw. Otherwise, the reshape
    // can leave the window at the wrong size if we never draw and the proper
    // viewport size is never set.
@@ -138,12 +140,15 @@ index a663cf7..d1dde78 100644
 +        gfx::Rect post_bounds = cc::MathUtil::MapEnclosingClippedRect(
 +            sqs->quad_to_target_transform, sqs->quad_layer_rect);
 +        post_bounds.Union(pre_bounds);
-+        post_bounds.Inset(-8);
++        const int nl_pad = std::max(
++            8, std::max(pre_bounds.width(), pre_bounds.height()) / 2);
++        post_bounds.Inset(-nl_pad);
 +        pass_damage.Union(post_bounds);
 +      }
 +      if (!pass_damage.IsEmpty()) {
 +        pass_damage.Intersect(pass->output_rect);
 +        pass->damage_rect.Union(pass_damage);
++        pass->has_damage_from_contributing_content = true;
 +        if (pass.get() == root_render_pass) {
 +          current_frame()->root_damage_rect.Union(pass_damage);
 +        }
@@ -154,7 +159,7 @@ index a663cf7..d1dde78 100644
    bool needs_full_frame_redraw = false;
    auto display_transform = output_surface_->GetDisplayTransform();
 diff --git a/components/viz/service/display/direct_renderer.h b/components/viz/service/display/direct_renderer.h
-index f7ad519..a6cec3d 100644
+index f7ad519f69..a6cec3d78c 100644
 --- a/components/viz/service/display/direct_renderer.h
 +++ b/components/viz/service/display/direct_renderer.h
 @@ -81,6 +81,7 @@ class VIZ_SERVICE_EXPORT DirectRenderer {
@@ -174,10 +179,24 @@ index f7ad519..a6cec3d 100644
  
  }  // namespace viz
 diff --git a/components/viz/service/display/display.cc b/components/viz/service/display/display.cc
-index 366fa5b..05febbc 100644
+index 366fa5bf59..d8d07a48e3 100644
 --- a/components/viz/service/display/display.cc
 +++ b/components/viz/service/display/display.cc
-@@ -965,6 +965,15 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+@@ -927,7 +927,12 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+     frame.surface_damage_rect_list_.push_back(last_render_pass.damage_rect);
+   }
+   surface_size = last_render_pass.output_rect.size();
+-  have_damage = !last_render_pass.damage_rect.size().IsEmpty();
++  if (poc_loader_pending_draw_) {
++    poc_loader_pending_draw_ = false;
++    have_damage = true;
++  } else {
++    have_damage = !last_render_pass.damage_rect.size().IsEmpty();
++  }
+ 
+   bool size_matches = surface_size == current_surface_size;
+   if (!size_matches)
+@@ -965,6 +970,15 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
                           current_surface_size, display_color_spaces_,
                           std::move(frame.surface_damage_rect_list_),
                           frame.tracked_element_rects);
@@ -193,12 +212,13 @@ index 366fa5b..05febbc 100644
      TRACE_EVENT_END("viz,benchmark", perfetto::NamedTrack("Graphics.Pipeline",
                                                            display_trace_id));
    } else {
-@@ -1510,4 +1519,11 @@ void Display::ResetDisplayClientForTesting(DisplayClient* old_client) {
+@@ -1510,4 +1524,12 @@ void Display::ResetDisplayClientForTesting(DisplayClient* old_client) {
    client_ = nullptr;
  }
  
 +void Display::OnPocLoaderTimer() {
 +  if (visible_ && damage_tracker_ && scheduler_) {
++    poc_loader_pending_draw_ = true;
 +    damage_tracker_->SetRootSurfaceDamaged();
 +    scheduler_->SetNeedsOneBeginFrame(BeginFrameArgs(), /*needs_draw=*/true);
 +  }
@@ -206,7 +226,7 @@ index 366fa5b..05febbc 100644
 +
  }  // namespace viz
 diff --git a/components/viz/service/display/display.h b/components/viz/service/display/display.h
-index ce097b3..8096375 100644
+index ce097b3c0c..86ed9ca8d9 100644
 --- a/components/viz/service/display/display.h
 +++ b/components/viz/service/display/display.h
 @@ -19,6 +19,7 @@
@@ -217,15 +237,16 @@ index ce097b3..8096375 100644
  #include "components/viz/common/display/display_scheduler_draw_result.h"
  #include "components/viz/common/frame_sinks/begin_frame_source.h"
  #include "components/viz/common/gpu/context_lost_observer.h"
-@@ -355,6 +356,8 @@ class VIZ_SERVICE_EXPORT Display : public DisplaySchedulerClient,
+@@ -355,6 +356,9 @@ class VIZ_SERVICE_EXPORT Display : public DisplaySchedulerClient,
    int pending_swaps_ = 0;
  
    uint64_t frame_sequence_number_ = 0;
 +  void OnPocLoaderTimer();
 +  base::OneShotTimer poc_loader_timer_;
++  bool poc_loader_pending_draw_ = false;
  };
  
  }  // namespace viz
 -- 
-2.56.0
+2.55.0
 
