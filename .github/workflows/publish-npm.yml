@@ -1,0 +1,46 @@
+name: Publish @stablyai/electron-native-loaders (npm OIDC)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run npm publish --dry-run instead of publishing"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "native-loaders-v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/electron-native-loaders
+    steps:
+      - name: Checkout stablyai/electron
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (npm 11.5+ for OIDC Trusted Publishing)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install & build
+        run: |
+          npm install -g npm@latest
+          npm --version
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Publish to npm via OIDC Trusted Publishing
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm publish --dry-run --access public
+          else
+            npm publish --provenance --access public
+          fi

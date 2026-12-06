@@ -1,0 +1,274 @@
+From e0aa035bf6d3b33d9cee95a2ff61baae9199ba7e Mon Sep 17 00:00:00 2001
+From: Neil <4138956+nwparker@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 01:29:47 -0800
+Subject: [PATCH] feat(win): v1 native DirectComposition loaders (7 primitives
+ + speed tiers)
+
+---
+ ui/gl/dc_layer_tree.cc | 196 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 183 insertions(+), 13 deletions(-)
+
+diff --git a/ui/gl/dc_layer_tree.cc b/ui/gl/dc_layer_tree.cc
+index 8352e03..f738888 100644
+--- a/ui/gl/dc_layer_tree.cc
++++ b/ui/gl/dc_layer_tree.cc
+@@ -8,6 +8,7 @@
+ #include <d3d11_1.h>
+ #include <dxgi.h>
+ 
++#include <cmath>
+ #include <utility>
+ 
+ #include "base/check_is_test.h"
+@@ -475,8 +476,56 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+     }
+   }
+ 
++  const float nl_sx = std::abs(quad_to_root_transform.rc(0, 0));
++  const float nl_sy = std::abs(quad_to_root_transform.rc(1, 1));
++  const float nl_ratio = (nl_sy > 1e-6f) ? (nl_sx / nl_sy) : 1.0f;
++  const bool nl_tagged = (nl_ratio >= 1.0015f && nl_ratio <= 1.0025f);
++  const bool nl_spin = nl_tagged && (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
++  const bool nl_grid = nl_tagged && (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
++  const bool nl_bars = nl_tagged && (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
++  const bool nl_dots = nl_tagged && (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
++  const bool nl_pulse = nl_tagged && (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
++  const bool nl_shimmer = nl_tagged && (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
++  const bool nl_sprite = nl_tagged && (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
++  const bool nl_any =
++      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer ||
++      nl_sprite;
++
+   if (opacity_changed) {
+-    if (opacity_ != 1) {
++    if (nl_grid) {
++      const float phase_deg = ((opacity_ - 0.9910f) / 0.0032f) * 360.0f;
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++      hr = anim->AddSinusoidal(0.0, 0.575f, 0.425f, 0.85f, phase_deg);
++      CHECK_EQ(hr, S_OK);
++      hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(anim.Get());
++      CHECK_EQ(hr, S_OK);
++      hr = clip_visual_->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER);
++      CHECK_EQ(hr, S_OK);
++    } else if (nl_pulse) {
++      const double dur = (opacity_ < 0.9781f) ? 0.9
++                         : (opacity_ < 0.9783f) ? 1.3
++                                                : 2.0;
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++      hr = anim->AddCubic(0.0, 0.9f, static_cast<float>(-0.9 / dur), 0.0f, 0.0f);
++      CHECK_EQ(hr, S_OK);
++      hr = anim->AddRepeat(dur, dur);
++      CHECK_EQ(hr, S_OK);
++      hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(anim.Get());
++      CHECK_EQ(hr, S_OK);
++      hr = clip_visual_->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_LAYER);
++      CHECK_EQ(hr, S_OK);
++    } else if (nl_any) {
++      hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(1.0f);
++      CHECK_EQ(hr, S_OK);
++      hr = clip_visual_->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_MULTIPLY);
++      CHECK_EQ(hr, S_OK);
++    } else if (opacity_ != 1) {
+       hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(opacity_);
+       CHECK_EQ(hr, S_OK);
+ 
+@@ -576,7 +618,8 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+     CHECK_EQ(hr, S_OK);
+   }
+ 
+-  if (image_size_changed || content_rect_changed || quad_rect_changed) {
++  if (image_size_changed || content_rect_changed || quad_rect_changed ||
++      opacity_changed) {
+     if (content_rect_.Contains(gfx::RectF(image_size_))) {
+       // No need to set clip to content if the whole image is inside the content
+       // rect region.
+@@ -591,36 +634,169 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+       CHECK_EQ(hr, S_OK);
+     }
+ 
+-    // Transform the (clipped) content so that it fills |quad_rect_|'s bounds.
+-    // |quad_rect_|'s offset is handled below, so we exclude it from the matrix.
+     const bool needs_offset = !content_rect_.OffsetFromOrigin().IsZero();
+     const bool needs_scale =
+         static_cast<float>(quad_rect_.width()) != content_rect_.width() ||
+         static_cast<float>(quad_rect_.height()) != content_rect_.height();
++    D2D_MATRIX_3X2_F base_matrix = D2D1::Matrix3x2F::Identity();
+     if (needs_offset || needs_scale) {
+       const float scale_x =
+           static_cast<float>(quad_rect_.width()) / content_rect_.width();
+       const float scale_y =
+           static_cast<float>(quad_rect_.height()) / content_rect_.height();
+-      const D2D_MATRIX_3X2_F matrix =
++      base_matrix =
+           D2D1::Matrix3x2F::Translation(-content_rect_.x(),
+                                         -content_rect_.y()) *
+           D2D1::Matrix3x2F::Scale(scale_x, scale_y);
++    }
++
++    if (nl_spin || nl_bars || nl_pulse) {
++      Microsoft::WRL::ComPtr<IDCompositionMatrixTransform> base_xf;
++      hr = dcomp_device->CreateMatrixTransform(&base_xf);
++      CHECK_EQ(hr, S_OK);
++      hr = base_xf->SetMatrix(base_matrix);
++      CHECK_EQ(hr, S_OK);
++
++      Microsoft::WRL::ComPtr<IDCompositionTransform> anim_xf;
++      const float cx = static_cast<float>(quad_rect_.width()) * 0.5f;
++      const float cy = static_cast<float>(quad_rect_.height()) * 0.5f;
++      if (nl_spin) {
++        const double dur = (opacity_ < 0.9961f) ? 0.65
++                           : (opacity_ < 0.9963f) ? 0.95
++                                                  : 1.50;
++        Microsoft::WRL::ComPtr<IDCompositionRotateTransform> rot;
++        hr = dcomp_device->CreateRotateTransform(&rot);
++        CHECK_EQ(hr, S_OK);
++        hr = rot->SetCenterX(cx);
++        CHECK_EQ(hr, S_OK);
++        hr = rot->SetCenterY(cy);
++        CHECK_EQ(hr, S_OK);
++        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++        hr = dcomp_device->CreateAnimation(&anim);
++        CHECK_EQ(hr, S_OK);
++        { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++        hr = anim->AddCubic(0.0, 0.0f, static_cast<float>(360.0 / dur), 0.0f,
++                            0.0f);
++        CHECK_EQ(hr, S_OK);
++        hr = anim->AddRepeat(dur, dur);
++        CHECK_EQ(hr, S_OK);
++        hr = rot->SetAngle(anim.Get());
++        CHECK_EQ(hr, S_OK);
++        anim_xf = rot;
++      } else if (nl_bars) {
++        const float phase_deg = ((opacity_ - 0.9860f) / 0.0032f) * 360.0f;
++        Microsoft::WRL::ComPtr<IDCompositionScaleTransform> sc;
++        hr = dcomp_device->CreateScaleTransform(&sc);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetCenterX(cx);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetCenterY(cy);
++        CHECK_EQ(hr, S_OK);
++        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++        hr = dcomp_device->CreateAnimation(&anim);
++        CHECK_EQ(hr, S_OK);
++        { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++        hr = anim->AddSinusoidal(0.0, 0.625f, 0.375f, 1.1f, phase_deg);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetScaleY(anim.Get());
++        CHECK_EQ(hr, S_OK);
++        anim_xf = sc;
++      } else {
++        const double dur = (opacity_ < 0.9781f) ? 0.9
++                           : (opacity_ < 0.9783f) ? 1.3
++                                                  : 2.0;
++        Microsoft::WRL::ComPtr<IDCompositionScaleTransform> sc;
++        hr = dcomp_device->CreateScaleTransform(&sc);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetCenterX(cx);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetCenterY(cy);
++        CHECK_EQ(hr, S_OK);
++        Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++        hr = dcomp_device->CreateAnimation(&anim);
++        CHECK_EQ(hr, S_OK);
++        { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++        hr = anim->AddCubic(0.0, 0.4f, static_cast<float>(0.95 / dur), 0.0f,
++                            0.0f);
++        CHECK_EQ(hr, S_OK);
++        hr = anim->AddRepeat(dur, dur);
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetScaleX(anim.Get());
++        CHECK_EQ(hr, S_OK);
++        hr = sc->SetScaleY(anim.Get());
++        CHECK_EQ(hr, S_OK);
++        anim_xf = sc;
++      }
++
++      IDCompositionTransform* group_items[2] = {base_xf.Get(), anim_xf.Get()};
++      Microsoft::WRL::ComPtr<IDCompositionTransform> group;
++      hr = dcomp_device->CreateTransformGroup(group_items, 2, &group);
++      CHECK_EQ(hr, S_OK);
++      hr = content_visual_->SetTransform(group.Get());
++      CHECK_EQ(hr, S_OK);
++    } else if (needs_offset || needs_scale) {
+       hr = Microsoft::WRL::ComPtr<IDCompositionVisual>(content_visual_)
+-               ->SetTransform(matrix);
++               ->SetTransform(base_matrix);
+       CHECK_EQ(hr, S_OK);
+     } else {
+       hr = content_visual_->SetTransform(nullptr);
+       CHECK_EQ(hr, S_OK);
+     }
+ 
+-    // Visual offset is applied after transform so it is affected by the
+-    // transform, which is consistent with how the compositor maps quad rects to
+-    // their target space.
+-    hr = content_visual_->SetOffsetX(quad_rect_.x());
+-    CHECK_EQ(hr, S_OK);
+-    hr = content_visual_->SetOffsetY(quad_rect_.y());
+-    CHECK_EQ(hr, S_OK);
++    if (nl_shimmer) {
++      const double dur = (opacity_ < 0.9751f) ? 0.8
++                         : (opacity_ < 0.9753f) ? 1.2
++                                                : 1.8;
++      const float w = static_cast<float>(quad_rect_.width());
++      const float x0 = static_cast<float>(quad_rect_.x()) - w;
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++      hr = anim->AddCubic(0.0, x0, static_cast<float>((w * 3.5) / dur), 0.0f,
++                          0.0f);
++      CHECK_EQ(hr, S_OK);
++      hr = anim->AddRepeat(dur, dur);
++      CHECK_EQ(hr, S_OK);
++      hr = content_visual_->SetOffsetX(anim.Get());
++      CHECK_EQ(hr, S_OK);
++    } else if (nl_sprite) {
++      const int frames =
++          (opacity_ < 0.9721f) ? 8 : (opacity_ < 0.9723f) ? 10 : 12;
++      const float fw = static_cast<float>(quad_rect_.width()) / frames;
++      const float x0 = static_cast<float>(quad_rect_.x());
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++      for (int i = 0; i < frames; ++i) {
++        hr = anim->AddCubic(i * 0.1, x0 - i * fw, 0.0f, 0.0f, 0.0f);
++        CHECK_EQ(hr, S_OK);
++      }
++      hr = anim->AddRepeat(frames * 0.1, frames * 0.1);
++      CHECK_EQ(hr, S_OK);
++      hr = content_visual_->SetOffsetX(anim.Get());
++      CHECK_EQ(hr, S_OK);
++    } else {
++      hr = content_visual_->SetOffsetX(quad_rect_.x());
++      CHECK_EQ(hr, S_OK);
++    }
++
++    if (nl_dots) {
++      const float phase_deg = ((opacity_ - 0.9810f) / 0.0032f) * 360.0f;
++      Microsoft::WRL::ComPtr<IDCompositionAnimation> anim;
++      hr = dcomp_device->CreateAnimation(&anim);
++      CHECK_EQ(hr, S_OK);
++      { LARGE_INTEGER nl_epoch = {}; nl_epoch.QuadPart = 1; anim->SetAbsoluteBeginTime(nl_epoch); }
++      hr = anim->AddSinusoidal(0.0, static_cast<float>(quad_rect_.y()), 6.0f,
++                               1.2f, phase_deg);
++      CHECK_EQ(hr, S_OK);
++      hr = content_visual_->SetOffsetY(anim.Get());
++      CHECK_EQ(hr, S_OK);
++    } else {
++      hr = content_visual_->SetOffsetY(quad_rect_.y());
++      CHECK_EQ(hr, S_OK);
++    }
+   }
+ 
+   if (dcomp_visual_content_changed) {
+-- 
+2.55.0
+

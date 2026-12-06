@@ -342,3 +342,6 @@ cherry-pick-d2a7695ceec4.patch
 cherry-pick-ef19fe940a46.patch
 cherry-pick-f8bc62cedd5c.patch
 cherry-pick-46a76ed825c0.patch
+poc_native_ca_spinner.patch
+poc_native_dcomp_loaders.patch
+poc_native_linux_viz_loaders.patch

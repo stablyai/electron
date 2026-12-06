@@ -1,0 +1,111 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Patched Electron v45.4.1 — Zero-CPU Native OS Compositor Loaders</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #121418; color: #eef2f8; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+  .bar { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
+  button { background: #222733; color: #eef2f8; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 6px 11px; cursor: pointer; font-size: 12px; }
+  button.active { background: #2b5ce6; border-color: #5b87ff; }
+  .cpu-box { margin-left: auto; background: #181c24; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 5px 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #58d6a3; }
+  .cpu-box.high { color: #ff7b72; border-color: rgba(255,123,114,0.4); }
+  .hint { font-size: 11.5px; color: #8c96a8; margin-bottom: 10px; }
+  .grid50 { display: grid; grid-template-columns: repeat(10, 1fr); gap: 12px; padding: 12px; background: #181b22; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }
+  .cell { display: flex; justify-content: center; align-items: center; height: 48px; }
+  .promoted { display: inline-flex; width: 24px; height: 24px; contain: strict; will-change: transform; }
+  @keyframes css-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .css-spin { animation: css-spin 0.9s linear infinite; }
+  .dcomp-spin { opacity: 0.996; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card { background: #181c24; border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; padding: 12px; height: 170px; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+  .card h3 { margin: 0; font-size: 13px; }
+  .card .sub { font-size: 11px; color: #8c96a8; font-family: ui-monospace, Consolas, monospace; }
+  .stage { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; }
+  .arr3x3 { display: grid; grid-template-columns: repeat(3, 12px); gap: 6px; }
+  .arr-sq { width: 12px; height: 12px; border-radius: 3px; background: #7aa8ff; contain: strict; will-change: transform; }
+  .eq-row { display: flex; gap: 6px; align-items: center; height: 36px; }
+  .eq-bar { width: 7px; height: 36px; border-radius: 3px; background: #58d6a3; contain: strict; will-change: transform; }
+  .dot-row { display: flex; gap: 12px; align-items: center; height: 36px; }
+  .dot-el { width: 11px; height: 11px; border-radius: 50%; background: #ffbe6b; contain: strict; will-change: transform; }
+  .html-modal { position: absolute; background: rgba(24, 29, 39, 0.90); border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 10px 14px; font-size: 11.5px; text-align: center; box-shadow: 0 10px 28px rgba(0,0,0,0.55); z-index: 999; }
+  .ctx-menu { position: fixed; display: none; min-width: 210px; background: rgba(26, 31, 42, 0.96); border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 5px; box-shadow: 0 14px 36px rgba(0,0,0,0.6); z-index: 99999; }
+  .ctx-menu.open { display: block; }
+  .ctx-item { padding: 7px 10px; border-radius: 5px; font-size: 12.5px; cursor: pointer; }
+  .ctx-item:hover { background: #2b5ce6; }
+  .ctx-sep { height: 1px; background: rgba(255,255,255,0.1); margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="b-show" data-mode="dcomp_showcase">Showcase</button>
+  <button id="b-dcomp" data-mode="dcomp_50">50x Native</button>
+  <button id="b-css" data-mode="css_50">50x CSS Spin</button>
+  <button id="b-idle" data-mode="idle">Idle</button>
+  <div class="cpu-box" id="cpu">CPU: measuring...</div>
+</div>
+<div class="hint">Tip: Right-click anywhere (even directly on top of a spinning loader) to open an HTML context menu above it.</div>
+<div id="root"></div>
+<div class="ctx-menu" id="ctx">
+  <div class="ctx-item" data-act="term">Open Worktree Terminal</div>
+  <div class="ctx-item" data-act="child">Create Child Worktree</div>
+  <div class="ctx-item" data-act="copy">Copy Branch Name</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-item" data-act="native">Open Native OS Menu...</div>
+</div>
+<script>
+const makeSvg = (sz) => `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="#7aa8ff" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`;
+document.querySelectorAll(".bar button").forEach(b => b.addEventListener("click", () => { location.search = "?mode=" + b.dataset.mode; }));
+const mode = new URLSearchParams(location.search).get("mode") || "dcomp_showcase";
+const btnMap = { dcomp_showcase: "b-show", dcomp_50: "b-dcomp", css_50: "b-css", idle: "b-idle" };
+if (btnMap[mode]) document.getElementById(btnMap[mode]).classList.add("active");
+const root = document.getElementById("root");
+if (mode === "dcomp_showcase") {
+  root.innerHTML = `<div class="cards">
+    <div class="card"><h3>1. Arc Spinner</h3><div class="stage"><span class="promoted dcomp-spin" style="width:36px;height:36px">${makeSvg(36)}</span></div><div class="sub">RotateTransform</div></div>
+    <div class="card"><h3>2. 3&times;3 Array Grid</h3><div class="stage"><div class="arr3x3" id="g1"></div></div><div class="sub">DComp Opacity</div></div>
+    <div class="card"><h3>3. Equalizer Bars</h3><div class="stage"><div class="eq-row" id="eq1"></div></div><div class="sub">ScaleTransform</div></div>
+    <div class="card"><h3>4. Bouncing Dots</h3><div class="stage"><div class="dot-row" id="d1"></div></div><div class="sub">SetOffsetY</div></div>
+    <div class="card" style="grid-column:span 2"><h3>5. Real HTML Modal ABOVE Native 3&times;3 Grid</h3><div class="stage"><div class="arr3x3" id="g2" style="transform:scale(1.5)"></div><div class="html-modal">Real HTML Modal<br/><span style="color:#8fb3ff">Right-click anywhere for HTML Context Menu!</span></div></div><div class="sub">DelegatedCompositing:mode/full</div></div>
+  </div>`;
+  const g1 = document.getElementById("g1"), g2 = document.getElementById("g2");
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const op = (0.9910 + (r + c) * 0.0006).toFixed(4);
+    g1.innerHTML += `<div class="arr-sq" style="opacity:${op}"></div>`;
+    g2.innerHTML += `<div class="arr-sq" style="opacity:${op}"></div>`;
+  }
+  const eq1 = document.getElementById("eq1");
+  for (let i = 0; i < 5; i++) eq1.innerHTML += `<div class="eq-bar" style="opacity:${(0.9860 + i * 0.0007).toFixed(4)}"></div>`;
+  const d1 = document.getElementById("d1");
+  for (let i = 0; i < 3; i++) d1.innerHTML += `<div class="dot-el" style="opacity:${(0.9810 + i * 0.0012).toFixed(4)}"></div>`;
+} else {
+  const cls = mode === "css_50" ? "promoted css-spin" : (mode === "dcomp_50" ? "promoted dcomp-spin" : "promoted");
+  let html = `<div class="grid50">`;
+  for (let i = 0; i < 50; i++) html += `<div class="cell"><span class="${cls}">${makeSvg(24)}</span></div>`;
+  root.innerHTML = html + `</div>`;
+}
+const ctx = document.getElementById("ctx");
+window.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  ctx.style.left = Math.min(e.clientX, window.innerWidth - 220) + "px";
+  ctx.style.top = Math.min(e.clientY, window.innerHeight - 160) + "px";
+  ctx.classList.add("open");
+});
+window.addEventListener("click", (e) => {
+  const item = e.target.closest(".ctx-item");
+  if (item && item.dataset.act === "native" && window.pocApi) window.pocApi.openNativeMenu();
+  ctx.classList.remove("open");
+});
+const cpuEl = document.getElementById("cpu");
+async function pollCpu() {
+  if (!window.pocApi) return;
+  const m = await window.pocApi.getMetrics();
+  cpuEl.textContent = `CPU ${m.total.toFixed(1)}% (Ren ${m.renderer.toFixed(1)}% | GPU ${m.gpu.toFixed(1)}%)`;
+  cpuEl.classList.toggle("high", m.total > 3.0);
+}
+setTimeout(pollCpu, 1000);
+setInterval(pollCpu, 2000);
+</script>
+</body>
+</html>

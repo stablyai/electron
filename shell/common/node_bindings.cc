@@ -1251,6 +1251,7 @@ void OnNodePreload(node::Environment* env,
   gin_helper::Dictionary versions;
   if (dict.Get("versions", &versions)) {
     versions.SetReadOnly(ELECTRON_PROJECT_NAME, ELECTRON_VERSION_STRING);
+  versions.SetReadOnly("nativeLoaders", "1");
     versions.SetReadOnly("chrome", CHROME_VERSION_STRING);
 #if BUILDFLAG(HAS_VENDOR_VERSION)
     versions.SetReadOnly(BUILDFLAG(VENDOR_VERSION_NAME),

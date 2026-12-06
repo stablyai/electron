@@ -1,0 +1,303 @@
+name: Release Patched Electron (Win + Linux + macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g. v45.4.1-stably.1)"
+        required: true
+        default: "v45.4.1-stably.1"
+      build_win_x64:
+        description: "Build Windows x64"
+        type: boolean
+        default: true
+      build_win_arm64:
+        description: "Build Windows arm64 (cross-compiled on win32-x64 runner)"
+        type: boolean
+        default: false
+      build_linux_x64:
+        description: "Build Linux x64"
+        type: boolean
+        default: true
+      build_linux_arm64:
+        description: "Build Linux arm64 (cross-compiled on linux-x64 runner)"
+        type: boolean
+        default: false
+      build_mac_arm64:
+        description: "Build macOS arm64 (Blacksmith 12vCPU)"
+        type: boolean
+        default: true
+      build_mac_x64:
+        description: "Build macOS x64 (Intel, cross-compiled on Blacksmith)"
+        type: boolean
+        default: false
+      win_runner:
+        description: "GitHub Larger Runner label for Windows"
+        required: true
+        default: "electron-win-32core"
+      linux_runner:
+        description: "GitHub Larger Runner label for Linux x64"
+        required: true
+        default: "electron-linux-32core"
+      linux_arm64_runner:
+        description: "GitHub Larger Runner label for Linux arm64 (cross-compiled on x64; Chromium CIPD lacks linux-arm64 host tools)"
+        required: true
+        default: "electron-linux-32core"
+      mac_runner:
+        description: "Blacksmith macOS runner label (needs >= 250GB SSD)"
+        required: true
+        default: "blacksmith-12vcpu-macos-15"
+  push:
+    tags:
+      - "v*-stably.*"
+
+permissions:
+  contents: write
+
+env:
+  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+  SCCACHE_REGION: ${{ secrets.SCCACHE_REGION || 'auto' }}
+  SCCACHE_S3_KEY_PREFIX: electron-v45
+  AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BUILD_WIN_X64: ${{ inputs.build_win_x64 }}
+          BUILD_WIN_ARM64: ${{ inputs.build_win_arm64 }}
+          BUILD_LINUX_X64: ${{ inputs.build_linux_x64 }}
+          BUILD_LINUX_ARM64: ${{ inputs.build_linux_arm64 }}
+          BUILD_MAC_ARM64: ${{ inputs.build_mac_arm64 }}
+          BUILD_MAC_X64: ${{ inputs.build_mac_x64 }}
+          WIN_RUNNER: ${{ inputs.win_runner || 'electron-win-32core' }}
+          LINUX_RUNNER: ${{ inputs.linux_runner || 'electron-linux-32core' }}
+          LINUX_ARM64_RUNNER: ${{ inputs.linux_arm64_runner || 'electron-linux-32core' }}
+          MAC_RUNNER: ${{ inputs.mac_runner || 'blacksmith-12vcpu-macos-15' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          is_push = os.environ["EVENT_NAME"] == "push"
+          def on(k, default_push=False):
+              return default_push if is_push else (os.environ.get(k, "").lower() == "true")
+          items = []
+          if on("BUILD_WIN_X64", True):
+              items.append({"id": "win32-x64", "os": "win32", "arch": "x64", "runner": os.environ["WIN_RUNNER"], "jobs": "20"})
+          if on("BUILD_WIN_ARM64", True):
+              items.append({"id": "win32-arm64", "os": "win32", "arch": "arm64", "runner": os.environ["WIN_RUNNER"], "jobs": "20"})
+          if on("BUILD_LINUX_X64", True):
+              items.append({"id": "linux-x64", "os": "linux", "arch": "x64", "runner": os.environ["LINUX_RUNNER"], "jobs": "28"})
+          if on("BUILD_LINUX_ARM64", True):
+              items.append({"id": "linux-arm64", "os": "linux", "arch": "arm64", "runner": os.environ["LINUX_ARM64_RUNNER"], "jobs": "28"})
+          if on("BUILD_MAC_ARM64", True):
+              items.append({"id": "darwin-arm64", "os": "darwin", "arch": "arm64", "runner": os.environ["MAC_RUNNER"], "jobs": "12"})
+          if on("BUILD_MAC_X64", True):
+              items.append({"id": "darwin-x64", "os": "darwin", "arch": "x64", "runner": os.environ["MAC_RUNNER"], "jobs": "12"})
+          m = json.dumps({"include": items})
+          print("Matrix:", m)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"matrix={m}\n")
+          PY
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout stablyai/electron
+        uses: actions/checkout@v4
+        with:
+          path: electron-fork
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install sccache (when SCCACHE_BUCKET is configured)
+        if: ${{ env.SCCACHE_BUCKET != '' }}
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Configure git & install @electron/build-tools
+        shell: bash
+        run: |
+          git config --global core.filemode false
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global branch.autosetuprebase always
+          npm install -g @electron/build-tools
+
+      - name: Init Electron release config & sync Chromium
+        shell: bash
+        run: |
+          BUILD_ROOT="$RUNNER_TEMP/electron-build"
+          mkdir -p "$BUILD_ROOT/src"
+          mv "$GITHUB_WORKSPACE/electron-fork" "$BUILD_ROOT/src/electron"
+          git -C "$BUILD_ROOT/src/electron" pack-refs --all
+
+          TAG="${{ inputs.release_tag || github.ref_name }}"
+          VER="${TAG#v}"
+          export ELECTRON_VER="${VER%%-*}"
+
+          e init --root="$BUILD_ROOT" --import=release --remote-build=none --use-https --force ci-release
+
+          python3 - <<PY
+          import json, os, pathlib
+          cfg = pathlib.Path.home() / ".electron_build_tools/configs/evm.ci-release.json"
+          d = json.loads(cfg.read_text())
+          args = d["gen"]["args"]
+          args.extend([
+              "symbol_level = 0",
+              "blink_symbol_level = 0",
+              "v8_symbol_level = 0",
+              'target_cpu = "${{ matrix.arch }}"',
+              f'override_electron_version = "{os.environ["ELECTRON_VER"]}"',
+          ])
+          if os.environ.get("SCCACHE_BUCKET"):
+              sc = pathlib.Path(os.environ.get("SCCACHE_PATH", "sccache")).as_posix()
+              if "${{ matrix.os }}" == "win32" and "${{ matrix.arch }}" == "arm64":
+                  wrap = (pathlib.Path(os.environ["RUNNER_TEMP"]) / "sccache-wrap.exe").as_posix()
+                  args.append(f'cc_wrapper = "{wrap}"')
+              else:
+                  args.append(f'cc_wrapper = "{sc}"')
+          cfg.write_text(json.dumps(d, indent=2))
+          print("GN args:", args)
+          PY
+
+          e sync --no-history --no-rebase
+          if [ "${{ matrix.os }}" = "linux" ] && [ "${{ matrix.arch }}" = "arm64" ]; then
+            (cd "$BUILD_ROOT/src" && python3 build/linux/sysroot_scripts/install-sysroot.py --sysroots-json-path=electron/script/sysroots.json --arch=arm64)
+          fi
+          if [ "${{ matrix.os }}" = "win32" ] && [ "${{ matrix.arch }}" = "arm64" ] && [ -n "${SCCACHE_BUCKET:-}" ]; then
+            # sccache misparses GCC-style -oobj/... on clang-cl .S assembly files under win32-arm64.
+            # Compile a tiny Win32 CreateProcessW wrapper that bypasses sccache only for .S / -oobj/ calls.
+            cat > "$RUNNER_TEMP/sccache-wrap.c" <<'WRAP_EOF'
+          #define UNICODE
+          #define _UNICODE
+          #include <windows.h>
+          #include <wchar.h>
+          #include <stdlib.h>
+          
+          static const wchar_t* skip_argv0(const wchar_t* s) {
+          if (*s == L'"') {
+          s++;
+          while (*s && *s != L'"') s++;
+          if (*s == L'"') s++;
+          } else {
+          while (*s && *s != L' ' && *s != L'	') s++;
+          }
+          while (*s == L' ' || *s == L'	') s++;
+          return s;
+          }
+          
+          int wmain(void) {
+          const wchar_t* raw = GetCommandLineW();
+          const wchar_t* rest = skip_argv0(raw);
+          int bypass = (wcsstr(rest, L" -oobj/") != NULL) || (wcsstr(rest, L".S") != NULL);
+          wchar_t* cmd = NULL;
+          if (bypass) {
+          cmd = _wcsdup(rest);
+          } else {
+          wchar_t sc[1024];
+          DWORD n = GetEnvironmentVariableW(L"SCCACHE_PATH", sc, 1024);
+          if (n == 0 || n >= 1024) wcscpy(sc, L"sccache");
+          size_t len = wcslen(sc) + wcslen(rest) + 8;
+          cmd = (wchar_t*)malloc(len * sizeof(wchar_t));
+          swprintf(cmd, len, L"%c%ls%c %ls", 34, sc, 34, rest);
+          }
+          STARTUPINFOW si;
+          PROCESS_INFORMATION pi;
+          ZeroMemory(&si, sizeof(si));
+          ZeroMemory(&pi, sizeof(pi));
+          si.cb = sizeof(si);
+          if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+          free(cmd);
+          return 127;
+          }
+          WaitForSingleObject(pi.hProcess, INFINITE);
+          DWORD code = 1;
+          GetExitCodeProcess(pi.hProcess, &code);
+          CloseHandle(pi.hProcess);
+          CloseHandle(pi.hThread);
+          free(cmd);
+          return (int)code;
+          }
+          WRAP_EOF
+            MSYS_NO_PATHCONV=1 "$BUILD_ROOT/src/third_party/llvm-build/Release+Asserts/bin/clang-cl.exe"               /O2 /Fe:"$RUNNER_TEMP/sccache-wrap.exe" "$RUNNER_TEMP/sccache-wrap.c" kernel32.lib
+            ls -lh "$RUNNER_TEMP/sccache-wrap.exe"
+          fi
+
+      - name: Start sccache server
+        if: ${{ env.SCCACHE_BUCKET != '' }}
+        shell: bash
+        run: |
+          sccache --start-server || true
+          sccache --zero-stats || true
+
+      - name: Build electron_dist_zip
+        shell: bash
+        run: |
+          e build electron:electron_dist_zip -- -j ${{ matrix.jobs }}
+
+      - name: Show sccache stats
+        if: ${{ always() && env.SCCACHE_BUCKET != '' }}
+        shell: bash
+        run: sccache --show-stats || true
+
+      - name: Stage release zip
+        shell: bash
+        run: |
+          TAG="${{ inputs.release_tag || github.ref_name }}"
+          VER="${TAG#v}"
+          BASE_VER="${VER%%-*}"
+          OUT_ZIP="$GITHUB_WORKSPACE/electron-v${BASE_VER}-${{ matrix.id }}.zip"
+          cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" "$OUT_ZIP"
+          ls -lh "$OUT_ZIP"
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-${{ matrix.id }}
+          path: electron-*.zip
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built zips
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHASUMS256.txt
+        run: |
+          cd dist
+          sha256sum -b electron-*.zip > SHASUMS256.txt
+          cat SHASUMS256.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "${{ github.repository }}" \
+              --title "Electron $TAG (Zero-CPU Native Loaders)" \
+              --notes "Patched Electron release with native OS-compositor loaders (macOS CoreAnimation, Windows DirectComposition, Linux Viz-only). See STABLY_FORK.md."
+          gh release upload "$TAG" dist/electron-*.zip dist/SHASUMS256.txt --repo "${{ github.repository }}" --clobber

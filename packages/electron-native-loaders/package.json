@@ -1,0 +1,62 @@
+{
+  "name": "@stablyai/electron-native-loaders",
+  "version": "0.2.0",
+  "description": "Zero-CPU OS-compositor loading spinners for Electron (CoreAnimation, DirectComposition, Linux Viz) with automatic CSS fallback.",
+  "license": "MIT",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stablyai/electron.git",
+    "directory": "packages/electron-native-loaders"
+  },
+  "homepage": "https://github.com/stablyai/electron#readme",
+  "keywords": [
+    "electron",
+    "spinner",
+    "loader",
+    "performance",
+    "coreanimation",
+    "directcomposition",
+    "react"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js"
+    },
+    "./styles.css": "./dist/styles.css"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "react": "^19.0.0",
+    "typescript": "^5.8.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && cp src/styles.css dist/styles.css",
+    "prepublishOnly": "npm run build"
+  }
+}

@@ -1,0 +1,252 @@
+From 035d2d7b59580c0342858804bc5aedc08b4faca8 Mon Sep 17 00:00:00 2001
+From: Neil <4138956+nwparker@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:39:00 -0800
+Subject: [PATCH] feat(viz): unified SkiaRenderer fallback for native loaders
+ on macOS/Windows/Linux
+
+Patch-Dir: src/electron/patches/chromium
+Patch-Filename: poc_native_linux_viz_loaders.patch
+---
+ .../viz/service/display/direct_renderer.cc    | 127 ++++++++++++++++++
+ .../viz/service/display/direct_renderer.h     |   2 +
+ components/viz/service/display/display.cc     |  24 +++-
+ components/viz/service/display/display.h      |   4 +
+ 4 files changed, 156 insertions(+), 1 deletion(-)
+
+diff --git a/components/viz/service/display/direct_renderer.cc b/components/viz/service/display/direct_renderer.cc
+index a663cf755c..30e56099cd 100644
+--- a/components/viz/service/display/direct_renderer.cc
++++ b/components/viz/service/display/direct_renderer.cc
+@@ -8,6 +8,8 @@
+ #include <stddef.h>
+ 
+ #include <algorithm>
++#include <cmath>
++#include <unordered_set>
+ #include <utility>
+ #include <vector>
+ 
+@@ -356,6 +358,131 @@ void DirectRenderer::DrawFrame(
+   // Only reshape when we know we are going to draw. Otherwise, the reshape
+   // can leave the window at the wrong size if we never draw and the proper
+   // viewport size is never set.
++  has_fallback_native_loader_ = false;
++  {
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_WIN)
++    const bool nl_root_drawn_by_skia =
++        !overlay_processor_ ||
++        std::ranges::any_of(
++            current_frame()->overlay_list,
++            [](const auto& c) { return c.is_root_render_pass; });
++#else
++    const bool nl_root_drawn_by_skia = true;
++#endif
++    const double nl_t =
++        (base::TimeTicks::Now() - base::TimeTicks()).InSecondsF();
++    for (auto& pass : *render_passes_in_draw_order) {
++      if (pass.get() == root_render_pass && !nl_root_drawn_by_skia) {
++        continue;
++      }
++      gfx::Rect pass_damage;
++      std::unordered_set<const SharedQuadState*> seen_sqs;
++      for (const DrawQuad* quad : pass->quad_list) {
++        auto* sqs = const_cast<SharedQuadState*>(quad->shared_quad_state.get());
++        if (!sqs || !seen_sqs.insert(sqs).second) {
++          continue;
++        }
++        const float nl_sx = std::abs(sqs->quad_to_target_transform.rc(0, 0));
++        const float nl_sy = std::abs(sqs->quad_to_target_transform.rc(1, 1));
++        const float nl_ratio = (nl_sy > 1e-6f) ? (nl_sx / nl_sy) : 1.0f;
++        const bool nl_tagged = (nl_ratio >= 1.0015f && nl_ratio <= 1.0025f);
++        const float op = sqs->opacity;
++        const bool nl_spin = nl_tagged && (op >= 0.9958f && op <= 0.9966f);
++        const bool nl_grid = nl_tagged && (op >= 0.9908f && op <= 0.9944f);
++        const bool nl_bars = nl_tagged && (op >= 0.9858f && op <= 0.9894f);
++        const bool nl_dots = nl_tagged && (op >= 0.9808f && op <= 0.9844f);
++        const bool nl_pulse = nl_tagged && (op >= 0.9778f && op <= 0.9786f);
++        const bool nl_shimmer = nl_tagged && (op >= 0.9748f && op <= 0.9756f);
++        const bool nl_sprite = nl_tagged && (op >= 0.9718f && op <= 0.9726f);
++        if (!(nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse ||
++              nl_shimmer || nl_sprite)) {
++          continue;
++        }
++        has_fallback_native_loader_ = true;
++        const gfx::RectF layer_f(sqs->quad_layer_rect);
++        const gfx::Rect pre_bounds = cc::MathUtil::MapEnclosingClippedRect(
++            sqs->quad_to_target_transform, sqs->quad_layer_rect);
++        const float cx = layer_f.x() + layer_f.width() * 0.5f;
++        const float cy = layer_f.y() + layer_f.height() * 0.5f;
++        if (nl_spin) {
++          sqs->opacity = 1.0f;
++          const double dur =
++              (op < 0.9961f) ? 0.65 : (op < 0.9963f) ? 0.95 : 1.50;
++          gfx::Transform rot;
++          rot.Translate(cx, cy);
++          rot.Rotate(std::fmod((nl_t / dur) * 360.0, 360.0));
++          rot.Translate(-cx, -cy);
++          sqs->quad_to_target_transform.PreConcat(rot);
++        } else if (nl_grid) {
++          const double phase = ((op - 0.9910) / 0.0032) * 6.283185307179586;
++          sqs->opacity =
++              static_cast<float>(0.575 + 0.425 * std::sin(nl_t * 5.34 + phase));
++        } else if (nl_bars) {
++          sqs->opacity = 1.0f;
++          const double phase = ((op - 0.9860) / 0.0032) * 6.283185307179586;
++          const float sy =
++              static_cast<float>(0.625 + 0.375 * std::sin(nl_t * 6.91 + phase));
++          gfx::Transform sc;
++          sc.Translate(cx, cy);
++          sc.Scale(1.0f, sy);
++          sc.Translate(-cx, -cy);
++          sqs->quad_to_target_transform.PreConcat(sc);
++        } else if (nl_dots) {
++          sqs->opacity = 1.0f;
++          const double phase = ((op - 0.9810) / 0.0032) * 6.283185307179586;
++          gfx::Transform tr;
++          tr.Translate(0.0f,
++                       static_cast<float>(6.0 * std::sin(nl_t * 7.54 + phase)));
++          sqs->quad_to_target_transform.PreConcat(tr);
++        } else if (nl_pulse) {
++          const double dur =
++              (op < 0.9781f) ? 0.9 : (op < 0.9783f) ? 1.3 : 2.0;
++          const double p = std::fmod(nl_t, dur) / dur;
++          const float s = static_cast<float>(0.4 + 0.95 * p);
++          sqs->opacity = static_cast<float>(0.9 * (1.0 - p));
++          gfx::Transform sc;
++          sc.Translate(cx, cy);
++          sc.Scale(s, s);
++          sc.Translate(-cx, -cy);
++          sqs->quad_to_target_transform.PreConcat(sc);
++        } else if (nl_shimmer) {
++          sqs->opacity = 1.0f;
++          const double dur =
++              (op < 0.9751f) ? 0.8 : (op < 0.9753f) ? 1.2 : 1.8;
++          const double p = std::fmod(nl_t, dur) / dur;
++          const float dx =
++              static_cast<float>(-layer_f.width() + layer_f.width() * 3.5 * p);
++          gfx::Transform tr;
++          tr.Translate(dx, 0.0f);
++          sqs->quad_to_target_transform.PreConcat(tr);
++        } else if (nl_sprite) {
++          sqs->opacity = 1.0f;
++          const int frames =
++              (op < 0.9721f) ? 8 : (op < 0.9723f) ? 10 : 12;
++          const int idx = static_cast<int>(nl_t * 10.0) % frames;
++          const float fw = layer_f.width() / frames;
++          gfx::Transform tr;
++          tr.Translate(-idx * fw, 0.0f);
++          sqs->quad_to_target_transform.PreConcat(tr);
++        }
++        gfx::Rect post_bounds = cc::MathUtil::MapEnclosingClippedRect(
++            sqs->quad_to_target_transform, sqs->quad_layer_rect);
++        post_bounds.Union(pre_bounds);
++        const int nl_pad = std::max(
++            8, std::max(pre_bounds.width(), pre_bounds.height()) / 2);
++        post_bounds.Inset(-nl_pad);
++        pass_damage.Union(post_bounds);
++      }
++      if (!pass_damage.IsEmpty()) {
++        pass_damage.Intersect(pass->output_rect);
++        pass->damage_rect.Union(pass_damage);
++        pass->has_damage_from_contributing_content = true;
++        if (pass.get() == root_render_pass) {
++          current_frame()->root_damage_rect.Union(pass_damage);
++        }
++      }
++    }
++  }
+   skipped_render_pass_ids_.clear();
+   bool needs_full_frame_redraw = false;
+   auto display_transform = output_surface_->GetDisplayTransform();
+diff --git a/components/viz/service/display/direct_renderer.h b/components/viz/service/display/direct_renderer.h
+index f7ad519f69..a6cec3d78c 100644
+--- a/components/viz/service/display/direct_renderer.h
++++ b/components/viz/service/display/direct_renderer.h
+@@ -81,6 +81,7 @@ class VIZ_SERVICE_EXPORT DirectRenderer {
+   void DecideRenderPassAllocationsForFrame(
+       const AggregatedRenderPassList& render_passes_in_draw_order,
+       bool skip_root_render_pass_allocation);
++  bool has_fallback_native_loader() const { return has_fallback_native_loader_; }
+   void DrawFrame(AggregatedRenderPassList* render_passes_in_draw_order,
+                  float device_scale_factor,
+                  const gfx::Size& device_viewport_size,
+@@ -434,6 +435,7 @@ class VIZ_SERVICE_EXPORT DirectRenderer {
+   gfx::OverlayTransform reshape_display_transform_ =
+       gfx::OVERLAY_TRANSFORM_INVALID;
+   uint64_t total_pixels_rendered_this_frame_ = 0;
++  bool has_fallback_native_loader_ = false;
+ };
+ 
+ }  // namespace viz
+diff --git a/components/viz/service/display/display.cc b/components/viz/service/display/display.cc
+index 366fa5bf59..d8d07a48e3 100644
+--- a/components/viz/service/display/display.cc
++++ b/components/viz/service/display/display.cc
+@@ -927,7 +927,12 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+     frame.surface_damage_rect_list_.push_back(last_render_pass.damage_rect);
+   }
+   surface_size = last_render_pass.output_rect.size();
+-  have_damage = !last_render_pass.damage_rect.size().IsEmpty();
++  if (poc_loader_pending_draw_) {
++    poc_loader_pending_draw_ = false;
++    have_damage = true;
++  } else {
++    have_damage = !last_render_pass.damage_rect.size().IsEmpty();
++  }
+ 
+   bool size_matches = surface_size == current_surface_size;
+   if (!size_matches)
+@@ -965,6 +970,15 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+                          current_surface_size, display_color_spaces_,
+                          std::move(frame.surface_damage_rect_list_),
+                          frame.tracked_element_rects);
++    if (renderer_->has_fallback_native_loader()) {
++      if (visible_ && current_task_runner_ && !poc_loader_timer_.IsRunning()) {
++        poc_loader_timer_.Start(
++            FROM_HERE, base::Milliseconds(50),
++            base::BindOnce(&Display::OnPocLoaderTimer, base::Unretained(this)));
++      }
++    } else if (poc_loader_timer_.IsRunning()) {
++      poc_loader_timer_.Stop();
++    }
+     TRACE_EVENT_END("viz,benchmark", perfetto::NamedTrack("Graphics.Pipeline",
+                                                           display_trace_id));
+   } else {
+@@ -1510,4 +1524,12 @@ void Display::ResetDisplayClientForTesting(DisplayClient* old_client) {
+   client_ = nullptr;
+ }
+ 
++void Display::OnPocLoaderTimer() {
++  if (visible_ && damage_tracker_ && scheduler_) {
++    poc_loader_pending_draw_ = true;
++    damage_tracker_->SetRootSurfaceDamaged();
++    scheduler_->SetNeedsOneBeginFrame(BeginFrameArgs(), /*needs_draw=*/true);
++  }
++}
++
+ }  // namespace viz
+diff --git a/components/viz/service/display/display.h b/components/viz/service/display/display.h
+index ce097b3c0c..86ed9ca8d9 100644
+--- a/components/viz/service/display/display.h
++++ b/components/viz/service/display/display.h
+@@ -19,6 +19,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/threading/platform_thread.h"
+ #include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "components/viz/common/display/display_scheduler_draw_result.h"
+ #include "components/viz/common/frame_sinks/begin_frame_source.h"
+ #include "components/viz/common/gpu/context_lost_observer.h"
+@@ -355,6 +356,9 @@ class VIZ_SERVICE_EXPORT Display : public DisplaySchedulerClient,
+   int pending_swaps_ = 0;
+ 
+   uint64_t frame_sequence_number_ = 0;
++  void OnPocLoaderTimer();
++  base::OneShotTimer poc_loader_timer_;
++  bool poc_loader_pending_draw_ = false;
+ };
+ 
+ }  // namespace viz
+-- 
+2.55.0
+

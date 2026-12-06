@@ -1,0 +1,9 @@
+{
+  "name": "@stablyai/native-loader",
+  "version": "0.1.0",
+  "main": "NativeLoader.tsx",
+  "types": "NativeLoader.tsx",
+  "peerDependencies": {
+    "react": ">=18"
+  }
+}
