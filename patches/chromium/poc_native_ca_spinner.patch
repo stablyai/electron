@@ -1,18 +1,18 @@
-From e60f06bd2a5e230e0250043f70e9f753214e6c21 Mon Sep 17 00:00:00 2001
+From 76b182dc886d1f80fee07c6691073750662a7335 Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
-Date: Sat, 28 Nov 2026 01:29:47 -0800
-Subject: [PATCH] feat(mac): v1 native CoreAnimation loaders (7 primitives +
- speed tiers)
+Date: Mon, 7 Dec 2026 01:37:12 -0800
+Subject: [PATCH] feat(mac): native CoreAnimation loaders (6 primitives + speed
+ tiers)
 
 ---
- .../ca_renderer_layer_tree.mm                 | 143 +++++++++++++++++-
- 1 file changed, 137 insertions(+), 6 deletions(-)
+ .../ca_renderer_layer_tree.mm                 | 135 +++++++++++++++++-
+ 1 file changed, 129 insertions(+), 6 deletions(-)
 
 diff --git a/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm b/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
-index d0def9f..2d746d6 100644
+index d0def9f16117b..42aab30754d7c 100644
 --- a/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
 +++ b/ui/accelerated_widget_mac/ca_renderer_layer_tree.mm
-@@ -12,6 +12,7 @@
+@@ -11,6 +11,7 @@
  #include <GLES2/gl2extchromium.h>
  
  #include <array>
@@ -20,7 +20,7 @@ index d0def9f..2d746d6 100644
  #include <utility>
  
  #include "base/apple/foundation_util.h"
-@@ -1301,11 +1302,38 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
+@@ -1301,11 +1302,36 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
      if (type_ != CALayerType::kVideo)
        ca_layer_.contentsRect = contents_rect_.ToCGRect();
    }
@@ -39,11 +39,9 @@ index d0def9f..2d746d6 100644
 +  const bool nl_dots = nl_tagged && (opacity_ >= 0.9808f && opacity_ <= 0.9844f);
 +  const bool nl_pulse = nl_tagged && (opacity_ >= 0.9778f && opacity_ <= 0.9786f);
 +  const bool nl_shimmer = nl_tagged && (opacity_ >= 0.9748f && opacity_ <= 0.9756f);
-+  const bool nl_sprite = nl_tagged && (opacity_ >= 0.9718f && opacity_ <= 0.9726f);
 +  const bool nl_center = nl_spin || nl_bars || nl_pulse;
 +  const bool nl_any =
-+      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer ||
-+      nl_sprite;
++      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer;
 +
 +  gfx::RectF nl_dip_rect = gfx::RectF(rect_);
 +  nl_dip_rect.Scale(1 / tree()->scale_factor_);
@@ -64,7 +62,7 @@ index d0def9f..2d746d6 100644
    }
    if (update_background_color) {
      CGFloat rgba_color_components[4] = {
-@@ -1324,7 +1347,119 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
+@@ -1324,7 +1350,104 @@ void CARendererLayerTree::ContentLayer::CommitToCA(
      ca_layer_.edgeAntialiasingMask = ca_edge_aa_mask_;
    }
    if (update_opacity) {
@@ -114,7 +112,7 @@ index d0def9f..2d746d6 100644
 +        a.timeOffset = phase;
 +        a.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:a forKey:kNativeLoaderKey];
-+      } else if (nl_dots) {
++      } else if (nl_dots && std::isfinite(nl_dip_rect.y())) {
 +        double phase = fmod(nl_now + ((opacity_ - 0.9810f) / 0.0032f) * 0.84, 0.84);
 +        CABasicAnimation* a =
 +            [CABasicAnimation animationWithKeyPath:@"position.y"];
@@ -147,7 +145,8 @@ index d0def9f..2d746d6 100644
 +        g.timeOffset = fmod(nl_now, dur);
 +        g.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:g forKey:kNativeLoaderKey];
-+      } else if (nl_shimmer) {
++      } else if (nl_shimmer && std::isfinite(nl_dip_rect.x()) &&
++                 std::isfinite(nl_dip_rect.width())) {
 +        double dur = (opacity_ < 0.9751f) ? 0.8
 +                     : (opacity_ < 0.9753f) ? 1.2
 +                                            : 1.8;
@@ -162,22 +161,6 @@ index d0def9f..2d746d6 100644
 +            functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
 +        a.removedOnCompletion = NO;
 +        [ca_layer_ addAnimation:a forKey:kNativeLoaderKey];
-+      } else if (nl_sprite) {
-+        int frames = (opacity_ < 0.9721f) ? 8 : (opacity_ < 0.9723f) ? 10 : 12;
-+        ca_layer_.contentsRect = CGRectMake(0, 0, 1.0 / frames, 1.0);
-+        NSMutableArray* vals = [NSMutableArray arrayWithCapacity:frames];
-+        for (int i = 0; i < frames; i++) {
-+          [vals addObject:@((double)i / frames)];
-+        }
-+        CAKeyframeAnimation* k =
-+            [CAKeyframeAnimation animationWithKeyPath:@"contentsRect.origin.x"];
-+        k.values = vals;
-+        k.calculationMode = kCAAnimationDiscrete;
-+        k.duration = frames * 0.1;
-+        k.repeatCount = HUGE_VALF;
-+        k.timeOffset = fmod(nl_now, frames * 0.1);
-+        k.removedOnCompletion = NO;
-+        [ca_layer_ addAnimation:k forKey:kNativeLoaderKey];
 +      }
 +    }
 +  } else if ([ca_layer_ animationForKey:kNativeLoaderKey]) {

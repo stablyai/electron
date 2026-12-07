@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to publish (e.g. v45.4.1-stably.1)"
+        description: "Release tag to publish (e.g. v45.6.1-stably.2)"
         required: true
-        default: "v45.4.1-stably.1"
+        default: "v45.6.1-stably.2"
       build_win_x64:
         description: "Build Windows x64"
         type: boolean
@@ -52,15 +52,7 @@ on:
       - "v*-stably.*"
 
 permissions:
-  contents: write
-
-env:
-  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-  SCCACHE_REGION: ${{ secrets.SCCACHE_REGION || 'auto' }}
-  SCCACHE_S3_KEY_PREFIX: electron-v45
-  AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+  contents: read
 
 jobs:
   plan:
@@ -114,6 +106,13 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 300
+    env:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_REGION: ${{ secrets.SCCACHE_REGION || 'auto' }}
+      SCCACHE_S3_KEY_PREFIX: electron-v45
+      AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
 
     steps:
       - name: Checkout stablyai/electron
@@ -143,33 +142,39 @@ jobs:
 
       - name: Init Electron release config & sync Chromium
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          MATRIX_OS: ${{ matrix.os }}
+          MATRIX_ARCH: ${{ matrix.arch }}
         run: |
           BUILD_ROOT="$RUNNER_TEMP/electron-build"
           mkdir -p "$BUILD_ROOT/src"
           mv "$GITHUB_WORKSPACE/electron-fork" "$BUILD_ROOT/src/electron"
           git -C "$BUILD_ROOT/src/electron" pack-refs --all
 
-          TAG="${{ inputs.release_tag || github.ref_name }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           export ELECTRON_VER="${VER%%-*}"
 
           e init --root="$BUILD_ROOT" --import=release --remote-build=none --use-https --force ci-release
 
-          python3 - <<PY
+          python3 - <<'PY'
           import json, os, pathlib
           cfg = pathlib.Path.home() / ".electron_build_tools/configs/evm.ci-release.json"
           d = json.loads(cfg.read_text())
           args = d["gen"]["args"]
+          matrix_os = os.environ["MATRIX_OS"]
+          matrix_arch = os.environ["MATRIX_ARCH"]
           args.extend([
               "symbol_level = 0",
               "blink_symbol_level = 0",
               "v8_symbol_level = 0",
-              'target_cpu = "${{ matrix.arch }}"',
+              f'target_cpu = "{matrix_arch}"',
               f'override_electron_version = "{os.environ["ELECTRON_VER"]}"',
           ])
           if os.environ.get("SCCACHE_BUCKET"):
               sc = pathlib.Path(os.environ.get("SCCACHE_PATH", "sccache")).as_posix()
-              if "${{ matrix.os }}" == "win32" and "${{ matrix.arch }}" == "arm64":
+              if matrix_os == "win32" and matrix_arch == "arm64":
                   wrap = (pathlib.Path(os.environ["RUNNER_TEMP"]) / "sccache-wrap.exe").as_posix()
                   args.append(f'cc_wrapper = "{wrap}"')
               else:
@@ -179,10 +184,10 @@ jobs:
           PY
 
           e sync --no-history --no-rebase
-          if [ "${{ matrix.os }}" = "linux" ] && [ "${{ matrix.arch }}" = "arm64" ]; then
+          if [ "$MATRIX_OS" = "linux" ] && [ "$MATRIX_ARCH" = "arm64" ]; then
             (cd "$BUILD_ROOT/src" && python3 build/linux/sysroot_scripts/install-sysroot.py --sysroots-json-path=electron/script/sysroots.json --arch=arm64)
           fi
-          if [ "${{ matrix.os }}" = "win32" ] && [ "${{ matrix.arch }}" = "arm64" ] && [ -n "${SCCACHE_BUCKET:-}" ]; then
+          if [ "$MATRIX_OS" = "win32" ] && [ "$MATRIX_ARCH" = "arm64" ] && [ -n "${SCCACHE_BUCKET:-}" ]; then
             # sccache misparses GCC-style -oobj/... on clang-cl .S assembly files under win32-arm64.
             # Compile a tiny Win32 CreateProcessW wrapper that bypasses sccache only for .S / -oobj/ calls.
             cat > "$RUNNER_TEMP/sccache-wrap.c" <<'WRAP_EOF'
@@ -250,8 +255,10 @@ jobs:
 
       - name: Build electron_dist_zip
         shell: bash
+        env:
+          MATRIX_JOBS: ${{ matrix.jobs }}
         run: |
-          e build electron:electron_dist_zip -- -j ${{ matrix.jobs }}
+          e build electron:electron_dist_zip -- -j "$MATRIX_JOBS"
 
       - name: Show sccache stats
         if: ${{ always() && env.SCCACHE_BUCKET != '' }}
@@ -260,11 +267,14 @@ jobs:
 
       - name: Stage release zip
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          MATRIX_ID: ${{ matrix.id }}
         run: |
-          TAG="${{ inputs.release_tag || github.ref_name }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           BASE_VER="${VER%%-*}"
-          OUT_ZIP="$GITHUB_WORKSPACE/electron-v${BASE_VER}-${{ matrix.id }}.zip"
+          OUT_ZIP="$GITHUB_WORKSPACE/electron-v${BASE_VER}-${MATRIX_ID}.zip"
           cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" "$OUT_ZIP"
           ls -lh "$OUT_ZIP"
 
@@ -278,6 +288,8 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all built zips
         uses: actions/download-artifact@v4
@@ -295,9 +307,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
-            gh release create "$TAG" --repo "${{ github.repository }}" \
+          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$REPO" \
               --title "Electron $TAG (Zero-CPU Native Loaders)" \
               --notes "Patched Electron release with native OS-compositor loaders (macOS CoreAnimation, Windows DirectComposition, Linux Viz-only). See STABLY_FORK.md."
-          gh release upload "$TAG" dist/electron-*.zip dist/SHASUMS256.txt --repo "${{ github.repository }}" --clobber
+          gh release upload "$TAG" dist/electron-*.zip dist/SHASUMS256.txt --repo "$REPO" --clobber

@@ -1,20 +1,18 @@
-From 035d2d7b59580c0342858804bc5aedc08b4faca8 Mon Sep 17 00:00:00 2001
+From cd895fd1bec6828d3201b693bdee17619530735c Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
-Date: Sun, 29 Nov 2026 03:39:00 -0800
+Date: Mon, 7 Dec 2026 01:37:19 -0800
 Subject: [PATCH] feat(viz): unified SkiaRenderer fallback for native loaders
  on macOS/Windows/Linux
 
-Patch-Dir: src/electron/patches/chromium
-Patch-Filename: poc_native_linux_viz_loaders.patch
 ---
- .../viz/service/display/direct_renderer.cc    | 127 ++++++++++++++++++
+ .../viz/service/display/direct_renderer.cc    | 117 ++++++++++++++++++
  .../viz/service/display/direct_renderer.h     |   2 +
  components/viz/service/display/display.cc     |  24 +++-
  components/viz/service/display/display.h      |   4 +
- 4 files changed, 156 insertions(+), 1 deletion(-)
+ 4 files changed, 146 insertions(+), 1 deletion(-)
 
 diff --git a/components/viz/service/display/direct_renderer.cc b/components/viz/service/display/direct_renderer.cc
-index a663cf755c..30e56099cd 100644
+index 1ef6b68ca192a..f503325a0698f 100644
 --- a/components/viz/service/display/direct_renderer.cc
 +++ b/components/viz/service/display/direct_renderer.cc
 @@ -8,6 +8,8 @@
@@ -26,7 +24,7 @@ index a663cf755c..30e56099cd 100644
  #include <utility>
  #include <vector>
  
-@@ -356,6 +358,131 @@ void DirectRenderer::DrawFrame(
+@@ -356,6 +358,121 @@ void DirectRenderer::DrawFrame(
    // Only reshape when we know we are going to draw. Otherwise, the reshape
    // can leave the window at the wrong size if we never draw and the proper
    // viewport size is never set.
@@ -65,9 +63,8 @@ index a663cf755c..30e56099cd 100644
 +        const bool nl_dots = nl_tagged && (op >= 0.9808f && op <= 0.9844f);
 +        const bool nl_pulse = nl_tagged && (op >= 0.9778f && op <= 0.9786f);
 +        const bool nl_shimmer = nl_tagged && (op >= 0.9748f && op <= 0.9756f);
-+        const bool nl_sprite = nl_tagged && (op >= 0.9718f && op <= 0.9726f);
 +        if (!(nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse ||
-+              nl_shimmer || nl_sprite)) {
++              nl_shimmer)) {
 +          continue;
 +        }
 +        has_fallback_native_loader_ = true;
@@ -127,15 +124,6 @@ index a663cf755c..30e56099cd 100644
 +          gfx::Transform tr;
 +          tr.Translate(dx, 0.0f);
 +          sqs->quad_to_target_transform.PreConcat(tr);
-+        } else if (nl_sprite) {
-+          sqs->opacity = 1.0f;
-+          const int frames =
-+              (op < 0.9721f) ? 8 : (op < 0.9723f) ? 10 : 12;
-+          const int idx = static_cast<int>(nl_t * 10.0) % frames;
-+          const float fw = layer_f.width() / frames;
-+          gfx::Transform tr;
-+          tr.Translate(-idx * fw, 0.0f);
-+          sqs->quad_to_target_transform.PreConcat(tr);
 +        }
 +        gfx::Rect post_bounds = cc::MathUtil::MapEnclosingClippedRect(
 +            sqs->quad_to_target_transform, sqs->quad_layer_rect);
@@ -159,7 +147,7 @@ index a663cf755c..30e56099cd 100644
    bool needs_full_frame_redraw = false;
    auto display_transform = output_surface_->GetDisplayTransform();
 diff --git a/components/viz/service/display/direct_renderer.h b/components/viz/service/display/direct_renderer.h
-index f7ad519f69..a6cec3d78c 100644
+index f7ad519f691ab..a6cec3d78c54c 100644
 --- a/components/viz/service/display/direct_renderer.h
 +++ b/components/viz/service/display/direct_renderer.h
 @@ -81,6 +81,7 @@ class VIZ_SERVICE_EXPORT DirectRenderer {
@@ -179,7 +167,7 @@ index f7ad519f69..a6cec3d78c 100644
  
  }  // namespace viz
 diff --git a/components/viz/service/display/display.cc b/components/viz/service/display/display.cc
-index 366fa5bf59..d8d07a48e3 100644
+index 366fa5bf59f9c..d8d07a48e3bfc 100644
 --- a/components/viz/service/display/display.cc
 +++ b/components/viz/service/display/display.cc
 @@ -927,7 +927,12 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
@@ -226,7 +214,7 @@ index 366fa5bf59..d8d07a48e3 100644
 +
  }  // namespace viz
 diff --git a/components/viz/service/display/display.h b/components/viz/service/display/display.h
-index ce097b3c0c..86ed9ca8d9 100644
+index ce097b3c0cb78..86ed9ca8d92f2 100644
 --- a/components/viz/service/display/display.h
 +++ b/components/viz/service/display/display.h
 @@ -19,6 +19,7 @@
