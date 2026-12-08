@@ -1,15 +1,15 @@
-From 4bf50da03d78821d2a9358bddaf807d07c2b7bd8 Mon Sep 17 00:00:00 2001
+From 1de924c0d1d72e0920c8d8604d7c7f42e3460f5c Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
-Date: Mon, 7 Dec 2026 01:37:16 -0800
+Date: Mon, 7 Dec 2026 17:48:45 -0800
 Subject: [PATCH] feat(win): native DirectComposition loaders (6 primitives,
  graceful fallback)
 
 ---
- ui/gl/dc_layer_tree.cc | 203 ++++++++++++++++++++++++++++++++++++++---
- 1 file changed, 190 insertions(+), 13 deletions(-)
+ ui/gl/dc_layer_tree.cc | 210 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 196 insertions(+), 14 deletions(-)
 
 diff --git a/ui/gl/dc_layer_tree.cc b/ui/gl/dc_layer_tree.cc
-index 8352e0322d6fa..6727f52c82c9c 100644
+index 8352e0322d6fa..b6d3c03675414 100644
 --- a/ui/gl/dc_layer_tree.cc
 +++ b/ui/gl/dc_layer_tree.cc
 @@ -7,6 +7,7 @@
@@ -20,14 +20,28 @@ index 8352e0322d6fa..6727f52c82c9c 100644
  #include <utility>
  
  #include "base/check_is_test.h"
-@@ -475,8 +476,66 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -409,6 +410,13 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+   const bool quad_rect_changed = SetField(quad_rect_, quad_rect);
+   const bool nearest_neighbor_filter_changed =
+       SetField(nearest_neighbor_filter_, nearest_neighbor_filter);
++  const auto is_nl_tagged = [](const gfx::Transform& t) {
++    const float sx = std::abs(t.rc(0, 0));
++    const float sy = std::abs(t.rc(1, 1));
++    const float ratio = (sy > 1e-6f) ? (sx / sy) : 1.0f;
++    return ratio >= 1.0015f && ratio <= 1.0025f;
++  };
++  const bool prev_nl_tagged = is_nl_tagged(quad_to_root_transform_);
+   const bool quad_to_root_transform_changed =
+       SetField(quad_to_root_transform_, quad_to_root_transform);
+   const bool rounded_corner_bounds_changed =
+@@ -475,8 +483,64 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
      }
    }
  
-+  const float nl_sx = std::abs(quad_to_root_transform.rc(0, 0));
-+  const float nl_sy = std::abs(quad_to_root_transform.rc(1, 1));
-+  const float nl_ratio = (nl_sy > 1e-6f) ? (nl_sx / nl_sy) : 1.0f;
-+  const bool nl_tagged = (nl_ratio >= 1.0015f && nl_ratio <= 1.0025f);
+-  if (opacity_changed) {
+-    if (opacity_ != 1) {
++  const bool nl_tagged = is_nl_tagged(quad_to_root_transform);
++  const bool nl_tagged_changed = (nl_tagged != prev_nl_tagged);
 +  const bool nl_spin = nl_tagged && (opacity_ >= 0.9958f && opacity_ <= 0.9966f);
 +  const bool nl_grid = nl_tagged && (opacity_ >= 0.9908f && opacity_ <= 0.9944f);
 +  const bool nl_bars = nl_tagged && (opacity_ >= 0.9858f && opacity_ <= 0.9894f);
@@ -37,8 +51,7 @@ index 8352e0322d6fa..6727f52c82c9c 100644
 +  const bool nl_any =
 +      nl_spin || nl_grid || nl_bars || nl_dots || nl_pulse || nl_shimmer;
 +
-   if (opacity_changed) {
--    if (opacity_ != 1) {
++  if (opacity_changed || nl_tagged_changed) {
 +    bool nl_opacity_applied = false;
 +    if (nl_grid) {
 +      const float phase_deg = ((opacity_ - 0.9910f) / 0.0032f) * 360.0f;
@@ -88,17 +101,17 @@ index 8352e0322d6fa..6727f52c82c9c 100644
        hr = CheckedCastToVisual3(clip_visual_)->SetOpacity(opacity_);
        CHECK_EQ(hr, S_OK);
  
-@@ -576,7 +635,8 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -576,7 +640,8 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
      CHECK_EQ(hr, S_OK);
    }
  
 -  if (image_size_changed || content_rect_changed || quad_rect_changed) {
 +  if (image_size_changed || content_rect_changed || quad_rect_changed ||
-+      opacity_changed) {
++      opacity_changed || nl_tagged_changed) {
      if (content_rect_.Contains(gfx::RectF(image_size_))) {
        // No need to set clip to content if the whole image is inside the content
        // rect region.
-@@ -591,36 +651,153 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
+@@ -591,36 +656,153 @@ bool DCLayerTree::VisualTree::VisualSubtree::Update(
        CHECK_EQ(hr, S_OK);
      }
  

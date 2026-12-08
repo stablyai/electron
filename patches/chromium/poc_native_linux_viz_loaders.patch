@@ -1,18 +1,18 @@
-From cd895fd1bec6828d3201b693bdee17619530735c Mon Sep 17 00:00:00 2001
+From 5514277b5e533f2e9a0e133df5a25a45444771a7 Mon Sep 17 00:00:00 2001
 From: Neil <4138956+nwparker@users.noreply.github.com>
-Date: Mon, 7 Dec 2026 01:37:19 -0800
-Subject: [PATCH] feat(viz): unified SkiaRenderer fallback for native loaders
- on macOS/Windows/Linux
+Date: Mon, 7 Dec 2026 17:48:47 -0800
+Subject: [PATCH] feat(viz): unified SkiaRenderer fallback + RPDQ damage
+ propagation for native loaders
 
 ---
- .../viz/service/display/direct_renderer.cc    | 117 ++++++++++++++++++
+ .../viz/service/display/direct_renderer.cc    | 129 ++++++++++++++++++
  .../viz/service/display/direct_renderer.h     |   2 +
  components/viz/service/display/display.cc     |  24 +++-
  components/viz/service/display/display.h      |   4 +
- 4 files changed, 146 insertions(+), 1 deletion(-)
+ 4 files changed, 158 insertions(+), 1 deletion(-)
 
 diff --git a/components/viz/service/display/direct_renderer.cc b/components/viz/service/display/direct_renderer.cc
-index 1ef6b68ca192a..f503325a0698f 100644
+index 1ef6b68ca192a..16f9f0888ac62 100644
 --- a/components/viz/service/display/direct_renderer.cc
 +++ b/components/viz/service/display/direct_renderer.cc
 @@ -8,6 +8,8 @@
@@ -24,7 +24,7 @@ index 1ef6b68ca192a..f503325a0698f 100644
  #include <utility>
  #include <vector>
  
-@@ -356,6 +358,121 @@ void DirectRenderer::DrawFrame(
+@@ -356,6 +358,133 @@ void DirectRenderer::DrawFrame(
    // Only reshape when we know we are going to draw. Otherwise, the reshape
    // can leave the window at the wrong size if we never draw and the proper
    // viewport size is never set.
@@ -41,13 +41,24 @@ index 1ef6b68ca192a..f503325a0698f 100644
 +#endif
 +    const double nl_t =
 +        (base::TimeTicks::Now() - base::TimeTicks()).InSecondsF();
++    base::flat_set<AggregatedRenderPassId> nl_damaged_passes;
 +    for (auto& pass : *render_passes_in_draw_order) {
-+      if (pass.get() == root_render_pass && !nl_root_drawn_by_skia) {
++      const bool nl_is_root = (pass.get() == root_render_pass);
++      if (nl_is_root && !nl_root_drawn_by_skia) {
 +        continue;
 +      }
 +      gfx::Rect pass_damage;
 +      std::unordered_set<const SharedQuadState*> seen_sqs;
 +      for (const DrawQuad* quad : pass->quad_list) {
++        if (const auto* rpdq =
++                quad->DynamicCast<AggregatedRenderPassDrawQuad>()) {
++          if (rpdq->shared_quad_state &&
++              nl_damaged_passes.contains(rpdq->render_pass_id)) {
++            const gfx::Rect rpdq_bounds = cc::MathUtil::MapEnclosingClippedRect(
++                rpdq->shared_quad_state->quad_to_target_transform, rpdq->rect);
++            pass_damage.Union(rpdq_bounds);
++          }
++        }
 +        auto* sqs = const_cast<SharedQuadState*>(quad->shared_quad_state.get());
 +        if (!sqs || !seen_sqs.insert(sqs).second) {
 +          continue;
@@ -137,7 +148,8 @@ index 1ef6b68ca192a..f503325a0698f 100644
 +        pass_damage.Intersect(pass->output_rect);
 +        pass->damage_rect.Union(pass_damage);
 +        pass->has_damage_from_contributing_content = true;
-+        if (pass.get() == root_render_pass) {
++        nl_damaged_passes.insert(pass->id);
++        if (nl_is_root) {
 +          current_frame()->root_damage_rect.Union(pass_damage);
 +        }
 +      }
