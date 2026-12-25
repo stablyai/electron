@@ -1,0 +1,224 @@
+/*
+ * Everything here animates nothing but transform and opacity, of elements with a layer of their own
+ * (will-change) that neither clip nor contain other animations. That's what it takes for an animation
+ * to run without the renderer in Stably Electron, and what is cheapest in any other browser.
+ */
+
+.snl {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+.snl-part {
+  display: block;
+  will-change: transform;
+  animation: 1s linear infinite;
+}
+
+.snl-arc {
+  width: 100%;
+  height: 100%;
+  animation-name: snl-rotate;
+}
+
+.snl-arc > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.snl-cell,
+.snl-bar,
+.snl-dot,
+.snl-core,
+.snl-slider {
+  background-color: currentColor;
+}
+
+.snl-cell {
+  will-change: opacity;
+  animation-name: snl-glow;
+  animation-timing-function: ease-in-out;
+}
+
+.snl-bar {
+  animation-name: snl-stretch;
+  animation-timing-function: ease-in-out;
+}
+
+.snl-dot {
+  border-radius: 50%;
+  animation-name: snl-bounce;
+  animation-timing-function: ease-in-out;
+}
+
+.snl-halo {
+  position: absolute;
+  inset: 0;
+  border: 2px solid;
+  border-radius: 50%;
+  animation-name: snl-expand;
+  animation-timing-function: ease-out;
+}
+
+.snl-core {
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+}
+
+.snl-kind-progress,
+.snl-kind-sprite {
+  overflow: hidden;
+}
+
+.snl-kind-progress {
+  background-color: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.snl-slider {
+  width: 40%;
+  height: 100%;
+  animation-name: snl-slide;
+  animation-timing-function: ease-in-out;
+}
+
+.snl-sprite {
+  height: 100%;
+  background-size: 100% 100%;
+  animation-name: snl-strip;
+}
+
+.snl-skeleton,
+.snl-text {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+}
+
+.snl-skeleton {
+  border-radius: 4px;
+  background-color: var(--snl-skeleton, color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.snl-shine {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+  animation: snl-sweep var(--snl-duration, 1.8s) linear infinite;
+}
+
+.snl-skeleton > .snl-shine {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    var(--snl-skeleton-shine, color-mix(in srgb, currentColor 12%, transparent)),
+    transparent
+  );
+}
+
+.snl-text > .snl-shine {
+  opacity: 0.65;
+  background-image: linear-gradient(90deg, transparent 10%, var(--snl-background), transparent 90%);
+}
+
+.snl-text-pulse {
+  will-change: opacity;
+  animation: snl-fade var(--snl-duration, 1.8s) ease-in-out infinite;
+}
+
+@keyframes snl-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes snl-glow {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes snl-stretch {
+  0%,
+  100% {
+    transform: scaleY(0.25);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes snl-bounce {
+  0%,
+  100% {
+    transform: translateY(-50%);
+  }
+  50% {
+    transform: translateY(50%);
+  }
+}
+
+@keyframes snl-expand {
+  from {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+@keyframes snl-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes snl-strip {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes snl-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes snl-fade {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snl-part,
+  .snl-text-pulse {
+    animation: none;
+  }
+
+  .snl-shine,
+  .snl-halo {
+    display: none;
+  }
+}
