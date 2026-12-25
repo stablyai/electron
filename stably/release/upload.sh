@@ -12,7 +12,7 @@ shift
 
 version=${tag#v}
 for zip in "$@"; do
-  if [[ ! $(basename "$zip") =~ ^electron-v"${version%%-*}"-(darwin|linux|win32)-(arm64|x64)\.zip$ ]]; then
+  if [[ ! $(basename "$zip") =~ ^electron-v"${version%%-*}"-(darwin|linux|win32)-(arm64|x64)(-symbols)?\.zip$ ]]; then
     echo "Unexpected file name: $zip" >&2
     exit 1
   fi

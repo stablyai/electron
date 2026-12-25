@@ -87,7 +87,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 300
+    timeout-minutes: 360
     defaults:
       run:
         shell: bash
@@ -99,6 +99,7 @@ jobs:
       SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
       SCCACHE_REGION: auto
       SCCACHE_S3_KEY_PREFIX: electron-v45
+      SCCACHE_IDLE_TIMEOUT: 0 # Linking takes longer than the default.
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,9 +139,8 @@ jobs:
           path = pathlib.Path.home() / ".electron_build_tools/configs/evm.ci-release.json"
           config = json.loads(path.read_text())
           args = [
-              "symbol_level = 0",
-              "blink_symbol_level = 0",
-              "v8_symbol_level = 0",
+              # Function names and line numbers, for the symbols below.
+              "symbol_level = 1",
               f'target_cpu = "{os.environ["ARCH"]}"',
               f'override_electron_version = "{os.environ["ELECTRON_VERSION"]}"',
           ]
@@ -176,15 +176,24 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --start-server || true; fi
-          e build electron:electron_dist_zip -- -j ${{ matrix.jobs }}
+          e build electron:electron_dist_zip electron:electron_symbols -- -j ${{ matrix.jobs }}
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --show-stats || true; fi
-          cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" \
-            "$GITHUB_WORKSPACE/electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH.zip"
+          cd "$GITHUB_WORKSPACE"
+          name=electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH
+          cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" "$name.zip"
+          python3 "$RUNNER_TEMP/electron-build/src/electron/stably/release/zip-symbols.py" \
+            "$RUNNER_TEMP/electron-build/src/out/Release" "$name-symbols.zip"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: electron-${{ matrix.platform }}-${{ matrix.arch }}
-          path: electron-v*.zip
+          path: electron-v*-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-${{ matrix.platform }}-${{ matrix.arch }}
+          path: electron-v*-symbols.zip
           if-no-files-found: error
           retention-days: 7
 
