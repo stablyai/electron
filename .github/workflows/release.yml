@@ -1,0 +1,228 @@
+name: Release Stably Electron
+
+# Pushing a tag builds everything and adds it to a draft release. macOS is only
+# included if the repository variable MAC_RUNNER names a runner for it;
+# otherwise see stably/release/README.md for how to add local builds.
+#
+# Running it by hand builds without releasing anything.
+on:
+  push:
+    tags:
+      - "v*-stably.*"
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Platforms to build
+        required: true
+        default: win32-x64 linux-x64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      tag: ${{ steps.plan.outputs.tag }}
+      electron_version: ${{ steps.plan.outputs.electron_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: stably
+      - id: plan
+        env:
+          TARGETS: ${{ inputs.targets || 'win32-x64 win32-arm64 linux-x64 linux-arm64' }}
+          LINUX_RUNNER: ${{ vars.LINUX_RUNNER || 'electron-linux-32core' }}
+          WIN_RUNNER: ${{ vars.WIN_RUNNER || 'electron-win-32core' }}
+          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          version = open("stably/VERSION").read().strip()
+          tag = f"v{version}"
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
+              raise SystemExit(f"stably/VERSION is {version}, but the tag is {os.environ['GITHUB_REF_NAME']}")
+
+          mac_runner = os.environ["MAC_RUNNER"]
+          runners = {
+              "linux": (os.environ["LINUX_RUNNER"], 28),
+              "win32": (os.environ["WIN_RUNNER"], 20),
+              "darwin": (mac_runner, 12),
+          }
+          targets = os.environ["TARGETS"].split()
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and mac_runner:
+              targets += ["darwin-arm64", "darwin-x64"]
+          include = []
+          for target in targets:
+              platform, arch = target.split("-")
+              runner, jobs = runners[platform]
+              if arch not in ("x64", "arm64") or not runner:
+                  raise SystemExit(f"Can't build {target}")
+              include.append({"platform": platform, "arch": arch, "runner": runner, "jobs": jobs})
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"matrix={json.dumps({'include': include})}\n")
+              output.write(f"tag={tag}\n")
+              output.write(f"electron_version={version.split('-')[0]}\n")
+          PY
+
+  build:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      ELECTRON_VERSION: ${{ needs.plan.outputs.electron_version }}
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_REGION: auto
+      SCCACHE_S3_KEY_PREFIX: electron-v45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: electron-fork
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install sccache
+        if: env.SCCACHE_BUCKET != ''
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Install Electron's build tools
+        run: |
+          git config --global core.filemode false
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git config --global core.fscache true
+          git config --global core.preloadindex true
+          git config --global branch.autosetuprebase always
+          npm install -g @electron/build-tools@2.1.5
+
+      - name: Sync Chromium
+        run: |
+          BUILD_ROOT="$RUNNER_TEMP/electron-build"
+          mkdir -p "$BUILD_ROOT/src"
+          mv "$GITHUB_WORKSPACE/electron-fork" "$BUILD_ROOT/src/electron"
+          git -C "$BUILD_ROOT/src/electron" pack-refs --all
+
+          e init --root="$BUILD_ROOT" --import=release --remote-build=none --use-https --force ci-release
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          path = pathlib.Path.home() / ".electron_build_tools/configs/evm.ci-release.json"
+          config = json.loads(path.read_text())
+          args = [
+              "symbol_level = 0",
+              "blink_symbol_level = 0",
+              "v8_symbol_level = 0",
+              f'target_cpu = "{os.environ["ARCH"]}"',
+              f'override_electron_version = "{os.environ["ELECTRON_VERSION"]}"',
+          ]
+          if os.environ.get("SCCACHE_BUCKET"):
+              if (os.environ["PLATFORM"], os.environ["ARCH"]) == ("win32", "arm64"):
+                  wrapper = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sccache-wrap.exe"
+              else:
+                  wrapper = pathlib.Path(os.environ["SCCACHE_PATH"])
+              args.append(f'cc_wrapper = "{wrapper.as_posix()}"')
+          config["gen"]["args"].extend(args)
+          path.write_text(json.dumps(config, indent=2))
+          print("\n".join(config["gen"]["args"]))
+          PY
+          e sync --no-history --no-rebase
+
+      - name: Install the sysroot for ARM
+        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+        run: |
+          cd "$RUNNER_TEMP/electron-build/src"
+          python3 build/linux/sysroot_scripts/install-sysroot.py \
+            --sysroots-json-path=electron/script/sysroots.json --arch=arm64
+
+      - name: Build the sccache wrapper for ARM
+        if: matrix.platform == 'win32' && matrix.arch == 'arm64' && env.SCCACHE_BUCKET != ''
+        run: |
+          cd "$RUNNER_TEMP/electron-build/src"
+          MSYS_NO_PATHCONV=1 "third_party/llvm-build/Release+Asserts/bin/clang-cl.exe" \
+            /O2 "/Fe:$RUNNER_TEMP/sccache-wrap.exe" electron/stably/release/sccache-wrap.c kernel32.lib
+
+      - name: Build
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$SCCACHE_BUCKET" ]; then sccache --start-server || true; fi
+          e build electron:electron_dist_zip -- -j ${{ matrix.jobs }}
+          if [ -n "$SCCACHE_BUCKET" ]; then sccache --show-stats || true; fi
+          cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" \
+            "$GITHUB_WORKSPACE/electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH.zip"
+
+      - name: Check that it starts and has the patch
+        if: matrix.arch == 'x64' && matrix.platform != 'darwin'
+        run: |
+          cd "$RUNNER_TEMP/electron-build/src"
+          args=()
+          if [ "$PLATFORM" = linux ]; then args=(--no-sandbox --ozone-platform=headless); fi
+          out/Release/electron "${args[@]}" electron/stably/release/check.js "$ELECTRON_VERSION"
+
+      - name: Check that animations look right and run without the renderer
+        if: matrix.arch == 'x64' && matrix.platform == 'linux'
+        run: |
+          command -v xvfb-run || { sudo apt-get update; sudo apt-get install -y --no-install-recommends xvfb; }
+          cd "$RUNNER_TEMP/electron-build/src"
+          run() { xvfb-run -a -s "-screen 0 1280x900x24" out/Release/electron --no-sandbox --ozone-platform=x11 "$@"; }
+          run electron/stably/bench/poses.js
+          export BENCH_OPTIONS='{"scenario":"spin-50","offload":true,"warmup":3,"duration":1,"trace":3,"output":"/tmp/frames.json"}'
+          run electron/stably/bench
+          node -e '
+            const { frames, error } = JSON.parse(fs.readFileSync("/tmp/frames.json"))
+            console.log(error ?? frames)
+            process.exit(frames?.rendererFrames === 0 && frames.displayFrames >= 20 ? 0 : 1)'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: electron-${{ matrix.platform }}-${{ matrix.arch }}
+          path: electron-v*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: stably
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/electron-*.zip
+      - name: Add to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: stably/release/upload.sh "${{ needs.plan.outputs.tag }}" dist/electron-*.zip

@@ -1,3 +1,8 @@
+> [!NOTE]
+> This is **Stably Electron**, a fork of [electron/electron](https://github.com/electron/electron) in which spinners and
+> other endless CSS animations run without the renderer. **[STABLY_FORK.md](STABLY_FORK.md)** explains how, what it saves,
+> and how to use it. Everything below is Electron's own README.
+
 [![Electron Logo](https://electronjs.org/images/electron-logo.svg)](https://electronjs.org)
 
 [![GitHub Actions Build Status](https://github.com/electron/electron/actions/workflows/build.yml/badge.svg)](https://github.com/electron/electron/actions/workflows/build.yml)

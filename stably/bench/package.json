@@ -1,0 +1,6 @@
+{
+  "name": "animation-offload-bench",
+  "private": true,
+  "type": "commonjs",
+  "main": "main.js"
+}

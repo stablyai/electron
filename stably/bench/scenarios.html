@@ -1,0 +1,190 @@
+<!doctype html>
+<html>
+  <meta charset="utf-8" />
+  <title>Animation offload benchmark</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #101216;
+      color: #d7dae0;
+      font: 13px/20px system-ui, sans-serif;
+    }
+    #stage {
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      gap: 16px;
+    }
+    svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+    }
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    @keyframes pulse {
+      50% {
+        opacity: 0.5;
+      }
+    }
+    @keyframes shimmer {
+      from {
+        background-position: 100% 0;
+      }
+      to {
+        background-position: 0 0;
+      }
+    }
+    @keyframes sweep {
+      from {
+        transform: translateX(-100%);
+      }
+      to {
+        transform: translateX(100%);
+      }
+    }
+    .spin {
+      animation: spin 1s linear infinite;
+      will-change: transform;
+    }
+    .steps {
+      animation-timing-function: steps(12);
+    }
+    .pulse {
+      height: 12px;
+      border-radius: 4px;
+      background: #3a3f4b;
+      animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+      will-change: opacity;
+    }
+    .shimmer {
+      background: linear-gradient(110deg, #d7dae0 40%, #6b7280 50%, #d7dae0 60%) 0 0 / 250% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: shimmer 2s linear infinite;
+    }
+    .sweep {
+      position: relative;
+      overflow: hidden;
+    }
+    .sweep::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, #101216 50%, transparent);
+      opacity: 0.65;
+      animation: sweep 2s linear infinite;
+      will-change: transform;
+    }
+    /* Orca's own loaders. They step in unison, so that the stock Electron has as few frames to draw as possible. */
+    @keyframes orca-spin {
+      to {
+        transform: rotate(86400turn);
+      }
+    }
+    .orca-ring {
+      width: 14px;
+      height: 14px;
+      box-sizing: border-box;
+      border: 2px solid #eab308;
+      border-top-color: transparent;
+      border-radius: 50%;
+      animation: orca-spin 86400s steps(1036800, end) infinite;
+    }
+    .orca-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #eab308;
+      animation: orca-pulse 100s steps(6, end) infinite;
+    }
+    .orca-shimmer {
+      background: linear-gradient(110deg, #d7dae0 40%, #6b7280 50%, #d7dae0 60%) 0 0 / 250% 100%;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: shimmer 2.4s steps(30) infinite;
+    }
+    /* What Orca shows instead with animation offload. */
+    @keyframes orca-fade {
+      50% {
+        opacity: 0.45;
+      }
+    }
+    [data-animation-offload] .orca-shimmer {
+      background: none;
+      -webkit-text-fill-color: currentColor;
+      animation: orca-fade 2s steps(12) infinite;
+    }
+    /* What the sentinel based fork (v45.6.1-stably.3) recognizes. */
+    .sentinel {
+      width: 16px;
+      height: 16px;
+      contain: strict;
+      will-change: transform;
+      transform: scale(0.999, 0.997);
+      opacity: 0.9962;
+    }
+  </style>
+  <div id="stage"></div>
+  <pre id="log"></pre>
+  <script>
+    const LOADER =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>'
+    const stage = document.getElementById('stage')
+    const add = (count, html) => stage.insertAdjacentHTML('beforeend', `<div>${html}</div>`.repeat(count))
+    const spinner = (className) => `<div style="width:16px" class="${className}">${LOADER}</div>`
+
+    const scenarios = {
+      idle: () => add(50, spinner('')),
+      'spin-1': () => add(1, spinner('spin')),
+      'spin-50': () => add(50, spinner('spin')),
+      'steps-50': () => add(50, spinner('spin steps')),
+      'pulse-30': () => add(30, '<div class="pulse"></div>'),
+      'shimmer-10': () => add(10, '<span class="shimmer">Thinking about it…</span>'),
+      'sweep-10': () => add(10, '<div class="sweep">Thinking about it…</div>'),
+      sidebar() {
+        add(10, spinner('spin'))
+        add(10, '<div class="pulse"></div>')
+        add(4, '<div class="sweep">Thinking about it…</div>')
+      },
+      // Spinners next to content that keeps changing, like a terminal.
+      busy() {
+        add(50, spinner('spin'))
+        scenarios.log()
+      },
+      log() {
+        const log = document.getElementById('log')
+        let line = 0
+        setInterval(() => {
+          line += 1
+          log.textContent = Array.from({ length: 12 }, (_, i) => `${line + i}: building…`).join('\n')
+        }, 100)
+      },
+      'orca-agents'() {
+        const odd = Array.from({ length: 50 }, (_, i) => `${i * 2 + 1}%`).join()
+        const even = Array.from({ length: 51 }, (_, i) => `${i * 2}%`).join()
+        const style = document.createElement('style')
+        style.textContent = `@keyframes orca-pulse { ${even} { opacity: 1 } ${odd} { opacity: 0.5 } }`
+        document.head.append(style)
+        add(20, '<div class="orca-ring"></div>')
+        add(10, '<div class="orca-dot"></div>')
+        requestAnimationFrame(() => {
+          for (const animation of document.getAnimations()) {
+            animation.startTime = 0
+          }
+        })
+      },
+      'orca-shimmer'() {
+        add(3, '<span class="orca-shimmer">Waiting for a new review</span>')
+        scenarios['orca-agents']()
+      },
+      'sentinel-50': () => add(50, `<div class="sentinel">${LOADER}</div>`)
+    }
+    const parameters = new URLSearchParams(location.search)
+    document.documentElement.toggleAttribute('data-animation-offload', parameters.has('offload'))
+    scenarios[parameters.get('scenario')]()
+  </script>
+</html>
