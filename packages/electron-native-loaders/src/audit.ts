@@ -68,6 +68,9 @@ export function auditAnimations(root: Document = document): AuditedAnimation[] {
     if (animation.playbackRate !== 1) {
       reasons.push(`has a playback rate of ${animation.playbackRate}`)
     }
+    if (effect.getTiming().easing !== 'linear' && effect.getKeyframes().length > 2) {
+      reasons.push('has an easing for all of its keyframes together; set it on each keyframe instead')
+    }
     if (effect.composite !== 'replace') {
       reasons.push(`is combined with other values (composite: ${effect.composite})`)
     }
