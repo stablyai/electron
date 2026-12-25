@@ -68,7 +68,7 @@ async function countFrames(seconds) {
     return Math.round((total / seconds) * 10) / 10
   }
   return {
-    rendererMainFrames: count('LayerTreeHost::DoUpdateLayers', 'Tab'),
+    rendererMainFrames: count('ProxyMain::BeginMainFrame', 'Tab'),
     rendererFrames: count('LayerTreeHostImpl::CalculateRenderPasses', 'Tab'),
     displayFrames: count('Display::DrawAndSwap', 'GPU')
   }

@@ -188,12 +188,18 @@ jobs:
           cd "$RUNNER_TEMP/electron-build/src"
           run() { xvfb-run -a -s "-screen 0 1280x900x24" out/Release/electron --no-sandbox --ozone-platform=x11 "$@"; }
           run electron/stably/bench/poses.js
-          export BENCH_OPTIONS='{"scenario":"spin-50","offload":true,"warmup":3,"duration":1,"trace":3,"output":"/tmp/frames.json"}'
-          run electron/stably/bench
-          node -e '
-            const { frames, error } = JSON.parse(fs.readFileSync("/tmp/frames.json"))
-            console.log(error ?? frames)
-            process.exit(frames?.rendererFrames === 0 && frames.displayFrames >= 20 ? 0 : 1)'
+          # expect <scenario> <condition on frames per second>
+          expect() {
+            export BENCH_OPTIONS='{"scenario":"'"$1"'","offload":true,"warmup":3,"duration":1,"trace":3,"output":"/tmp/frames.json"}'
+            run electron/stably/bench
+            node -e '
+              const { frames, error } = JSON.parse(fs.readFileSync("/tmp/frames.json"))
+              console.log(process.argv[1], error ?? frames)
+              const { rendererMainFrames, rendererFrames, displayFrames } = frames
+              process.exit(eval(process.argv[2]) ? 0 : 1)' "$1" "$2"
+          }
+          expect spin-50 'rendererFrames === 0 && displayFrames >= 20'
+          expect cursor 'rendererMainFrames < 20 && displayFrames >= 1'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -23,7 +23,7 @@ const { values: args, positionals: electronArgs } = parseArgs({
     output: { type: 'string' }
   }
 })
-const scenarios = args.scenario ?? ['idle', 'spin-1', 'spin-50', 'steps-50', 'pulse-30', 'shimmer-10', 'sweep-10', 'sidebar', 'log', 'busy', 'orca-agents', 'orca-shimmer']
+const scenarios = args.scenario ?? ['idle', 'cursor', 'spin-1', 'spin-50', 'steps-50', 'pulse-30', 'shimmer-10', 'sweep-10', 'sidebar', 'log', 'busy', 'orca-agents', 'orca-shimmer']
 const builds = args.build.map((entry) => entry.split(/=(.*)/s).slice(0, 2))
 const temporary = mkdtempSync(path.join(tmpdir(), 'offload-run-'))
 

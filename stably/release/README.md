@@ -13,9 +13,9 @@
    #   target_cpu = "arm64" (or "x64"), override_electron_version = "45.8.2"
    e sync && e build electron:electron_dist_zip
    cp "$BUILD_ROOT/src/out/Release/dist.zip" electron-v45.8.2-darwin-arm64.zip
-   stably/release/upload.sh v45.8.2-stably.1 electron-v45.8.2-darwin-arm64.zip
+   stably/release/upload.sh v45.8.2-stably.2 electron-v45.8.2-darwin-arm64.zip
    ```
 
-5. Publish the draft: `gh release edit v45.8.2-stably.1 --repo stablyai/electron --draft=false --latest`.
+5. Publish the draft: `gh release edit v45.8.2-stably.2 --repo stablyai/electron --draft=false --latest`.
 
 Files built by CI can be verified with `gh attestation verify <file> --repo stablyai/electron`.

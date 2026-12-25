@@ -3,7 +3,7 @@
 # updates SHASUMS256.txt. CI does this for what it has built; run it by hand to
 # add local builds:
 #
-#   stably/release/upload.sh v45.8.2-stably.1 electron-v45.8.2-darwin-arm64.zip
+#   stably/release/upload.sh v45.8.2-stably.2 electron-v45.8.2-darwin-arm64.zip
 set -euo pipefail
 
 repo=stablyai/electron

@@ -118,6 +118,20 @@
       -webkit-text-fill-color: currentColor;
       animation: orca-fade 2s steps(12) infinite;
     }
+    /* How xterm.js blinks its cursor when it draws with DOM elements. Colors can only be animated by the page itself. */
+    @keyframes cursor {
+      0% {
+        background: #d7dae0;
+        color: #101216;
+      }
+      50% {
+        background: none;
+        color: #d7dae0;
+      }
+    }
+    .cursor {
+      animation: cursor 1s step-end infinite;
+    }
     /* What the sentinel based fork (v45.6.1-stably.3) recognizes. */
     .sentinel {
       width: 16px;
@@ -140,6 +154,7 @@
 
     const scenarios = {
       idle: () => add(50, spinner('')),
+      cursor: () => add(1, 'orca % <span class="cursor">&nbsp;</span>'),
       'spin-1': () => add(1, spinner('spin')),
       'spin-50': () => add(50, spinner('spin')),
       'steps-50': () => add(50, spinner('spin steps')),

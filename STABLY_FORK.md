@@ -1,10 +1,10 @@
 # Stably Electron
 
-[Electron](https://github.com/electron/electron) plus one Chromium patch: endless CSS animations, such as spinners,
+[Electron](https://github.com/electron/electron) plus two Chromium patches: endless CSS animations, such as spinners,
 pulses and shimmers, run **without the renderer**.
 
 In a browser, even a "GPU accelerated" `transform` animation makes the renderer produce, submit and draw a frame up to
-120 times per second, for as long as a spinner is on screen. With this patch the compositor recognizes animations that
+120 times per second, for as long as a spinner is on screen. With these patches the compositor recognizes animations that
 loop forever, hands one loop to the display compositor, and goes to sleep.
 
 - **It's regular CSS.** Tailwind's `animate-spin` and `animate-pulse`, your own `@keyframes`, any component library.
@@ -19,7 +19,7 @@ Releases have the same layout as Electron's, so any tool that can download Elect
 
 ```bash
 export ELECTRON_MIRROR="https://github.com/stablyai/electron/releases/download/"
-export ELECTRON_CUSTOM_DIR="v45.8.2-stably.1"
+export ELECTRON_CUSTOM_DIR="v45.8.2-stably.2"
 export electron_use_remote_checksums=1
 npm install electron@45.8.2
 ```
@@ -37,7 +37,8 @@ if (process.versions.compositorAnimationOffload === '1') {
 skeletons and shimmer text that are made for this, and `auditAnimations()` to find what still keeps your renderer busy.
 
 Smooth animations are drawn 30 times per second. Change that with `CompositorAnimationOffload:frame_rate/60`. Animations
-with a `steps()` timing function are only drawn when a step begins, so 12 steps per second cost 12 frames per second.
+with a `steps()` timing function are only drawn when a step begins, so 12 steps per second cost 12 frames per second. On
+macOS, a step may show up to 1/12 s late.
 
 ## What is taken over
 
@@ -45,7 +46,10 @@ Animations with `animation-iteration-count: infinite` (or their Web Animations e
 `scale`, `translate` and `opacity`. The renderer only goes to sleep if that covers **all** animations that are running, and
 nothing else asks for frames.
 
-It has to keep going for an animation that
+Animations that only change in steps are cheaper even if they aren't taken over: the page then runs for each step, and not
+for each frame of the display. An example is the blinking cursor of a terminal that is made of DOM elements.
+
+The renderer has to keep going for an animation that
 
 - animates anything else, such as `background-position`, `width`, `filter` or a custom property;
 - moves a bitmap (`<img>`, `<canvas>`, `<video>`); use an inline SVG or a background image;
@@ -66,7 +70,8 @@ It has to keep going for an animation that
 | `cc/trees/keyframe_model_sampler.*` | Reduces one loop to at most 128 samples, and verifies them against the original curve. |
 | `ui/gfx/sampled_animation.*` | The immutable result. It crosses process boundaries, so it is validated when it is created. |
 | `components/viz/service/display/sampled_animation_player.*` | Moves the quads to where they belong whenever viz draws, damages only what has changed, and tells when the next frame is due. |
-| `ui/accelerated_widget_mac/ca_sampled_animation.*` | On macOS, CoreAnimation replays the loop, so that not even the GPU process has to do anything. |
+| `ui/accelerated_widget_mac/ca_sampled_animation.*` | On macOS, CoreAnimation replays the loop, so that not even the GPU process has to do anything. It is told how often there is something new, as macOS' own compositor otherwise looks for it at the full refresh rate. |
+| `third_party/blink/renderer/core/animation/keyframe_effect.*` | Tells when an animation that has to stay in the page takes its next step. A patch of its own. |
 
 On Windows and Linux the GPU process draws the frames. macOS falls back to that if a window can't be handed to
 CoreAnimation as layers, for example because it has more than 128 of them.
@@ -100,11 +105,16 @@ POSES_OPTIONS='{"offload":true}' /path/to/stably-electron stably/bench/poses.js
 Unit tests are part of the patch: `gfx_unittests`, `cc_unittests`, `viz_unittests` and
 `accelerated_widget_mac_unittests` with `--gtest_filter=*SampledAnimation*:*KeyframeModelSampler*:*CompositorAnimationOffload*`.
 
+With the feature turned on, 8 of Blink's `ClipPathPaintDefinitionTest`s fail as intended: they expect a frame to be
+scheduled between two steps. (`blink_unittests` only build in an Electron checkout after repairing some test fakes that
+Electron's own patches break.)
+
 ## Maintain it
 
 The fork is upstream's release tag plus a few commits: this documentation, `stably/`, the npm package, the release
 workflow, a line each in `shell/common/node_bindings.cc` and `shell/renderer/preload_utils.cc`, and
-`patches/chromium/feat_replay_looping_animations_without_the_renderer.patch`.
+two in `patches/chromium`: `feat_replay_looping_animations_without_the_renderer.patch` and
+`perf_don_t_run_frames_between_steps_of_main-thread_animations.patch`.
 
 To move to a new Electron release:
 
