@@ -146,14 +146,7 @@ workflow, a line each in `shell/common/node_bindings.cc` and `shell/renderer/pre
 two in `patches/chromium`: `feat_replay_looping_animations_without_the_renderer.patch` and
 `perf_don_t_run_frames_between_steps_of_main-thread_animations.patch`.
 
-To move to a new Electron release:
-
-1. `git switch -c v<version>-native-loaders v<version>` and cherry-pick these commits.
-2. `e sync`. If the patch doesn't apply, fix it up in `src`, `git am --continue`, and run `e patches chromium`.
-3. Build and run the tests above, with the feature off and on.
-4. Set `stably/VERSION`, and update `SCCACHE_S3_KEY_PREFIX` in the release workflow for a new major version.
-
-Then [release it](stably/release/README.md).
+**[How to move to a new Electron release](stably/UPGRADING.md)**, and [how to release it](stably/release/README.md).
 
 ### Changes from `v45.6.1-stably.3` and earlier
 
