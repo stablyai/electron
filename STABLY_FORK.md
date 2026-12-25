@@ -22,7 +22,10 @@ export ELECTRON_MIRROR="https://github.com/stablyai/electron/releases/download/"
 export ELECTRON_CUSTOM_DIR="v45.8.2-stably.2"
 export electron_use_remote_checksums=1
 npm install electron@45.8.2
+npx install-electron # downloads it now, and not when it first starts
 ```
+
+Without these variables you get the original Electron. `process.versions.compositorAnimationOffload` tells which one it is.
 
 Turn it on in the main process, before `app` is ready:
 
