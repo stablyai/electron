@@ -73,11 +73,16 @@ async function run() {
       const { time, ...image } = await screenshot()
       return { ...image, time: time - timeOrigin }
     }
-    const before = await page('performance.now()')
-    const image = await window.webContents.capturePage()
-    const after = await page('performance.now()')
-    slowest = Math.max(slowest, after - before)
-    return { bitmap: image.toBitmap(), ...image.getSize(), time: (before + after) / 2 }
+    for (let attempt = 1; ; attempt += 1) {
+      const before = await page('performance.now()')
+      const image = await window.webContents.capturePage()
+      const after = await page('performance.now()')
+      // After a slow one, nobody knows what time it shows.
+      if (after - before < 50 || attempt === 5) {
+        slowest = Math.max(slowest, after - before)
+        return { bitmap: image.toBitmap(), ...image.getSize(), time: (before + after) / 2 }
+      }
+    }
   }
   const cells = await page('poses.cells()')
   const errors = new Map(cells.map(({ name }) => [name, { offset: [], area: [] }]))
