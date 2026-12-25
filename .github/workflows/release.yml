@@ -55,6 +55,14 @@ jobs:
               "win32": (os.environ["WIN_RUNNER"], 20),
               "darwin": (mac_runner, 12),
           }
+          testers = {
+              "linux-x64": "ubuntu-24.04",
+              "linux-arm64": "ubuntu-24.04-arm",
+              "win32-x64": "windows-2025",
+              "win32-arm64": "windows-11-arm",
+              "darwin-x64": "macos-15-intel",
+              "darwin-arm64": "macos-15",
+          }
           targets = os.environ["TARGETS"].split()
           if os.environ["GITHUB_REF_TYPE"] == "tag" and mac_runner:
               targets += ["darwin-arm64", "darwin-x64"]
@@ -64,7 +72,7 @@ jobs:
               runner, jobs = runners[platform]
               if arch not in ("x64", "arm64") or not runner:
                   raise SystemExit(f"Can't build {target}")
-              include.append({"platform": platform, "arch": arch, "runner": runner, "jobs": jobs})
+              include.append({"platform": platform, "arch": arch, "runner": runner, "jobs": jobs, "tester": testers[target]})
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"matrix={json.dumps({'include': include})}\n")
@@ -173,34 +181,6 @@ jobs:
           cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" \
             "$GITHUB_WORKSPACE/electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH.zip"
 
-      - name: Check that it starts and has the patch
-        if: matrix.arch == 'x64' && matrix.platform != 'darwin'
-        run: |
-          cd "$RUNNER_TEMP/electron-build/src"
-          args=()
-          if [ "$PLATFORM" = linux ]; then args=(--no-sandbox --ozone-platform=headless); fi
-          out/Release/electron "${args[@]}" electron/stably/release/check.js "$ELECTRON_VERSION"
-
-      - name: Check that animations look right and run without the renderer
-        if: matrix.arch == 'x64' && matrix.platform == 'linux'
-        run: |
-          command -v xvfb-run || { sudo apt-get update; sudo apt-get install -y --no-install-recommends xvfb; }
-          cd "$RUNNER_TEMP/electron-build/src"
-          run() { xvfb-run -a -s "-screen 0 1280x900x24" out/Release/electron --no-sandbox --ozone-platform=x11 "$@"; }
-          run electron/stably/bench/poses.js
-          # expect <scenario> <condition on frames per second>
-          expect() {
-            export BENCH_OPTIONS='{"scenario":"'"$1"'","offload":true,"warmup":3,"duration":1,"trace":3,"output":"/tmp/frames.json"}'
-            run electron/stably/bench
-            node -e '
-              const { frames, error } = JSON.parse(fs.readFileSync("/tmp/frames.json"))
-              console.log(process.argv[1], error ?? frames)
-              const { rendererMainFrames, rendererFrames, displayFrames } = frames
-              process.exit(eval(process.argv[2]) ? 0 : 1)' "$1" "$2"
-          }
-          expect spin-50 'rendererFrames === 0 && displayFrames >= 20'
-          expect cursor 'rendererMainFrames < 20 && displayFrames >= 1'
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: electron-${{ matrix.platform }}-${{ matrix.arch }}
@@ -208,8 +188,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  # Most builds are cross-compiled, so this is the first time that they run.
+  check:
+    name: Check ${{ matrix.platform }}-${{ matrix.arch }}
     needs: [plan, build]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.tester }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: stably
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: electron-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist
+      - name: Check that it starts, looks right and runs animations without the renderer
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.plan.outputs.electron_version }}
+        run: |
+          case "$PLATFORM" in
+            darwin) ditto -xk dist/electron-*.zip app; run=("$PWD/app/Electron.app/Contents/MacOS/Electron") ;;
+            win32) 7z x -oapp dist/electron-*.zip >/dev/null; run=("$PWD/app/electron.exe") ;;
+            linux)
+              unzip -q dist/electron-*.zip -d app
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+              run=(xvfb-run -a -s "-screen 0 1280x900x24" "$PWD/app/electron" --no-sandbox --ozone-platform=x11)
+              ;;
+          esac
+          stably/release/check.sh "$VERSION" "${run[@]}"
+
+  publish:
+    needs: [plan, build, check]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
