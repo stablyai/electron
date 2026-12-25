@@ -170,14 +170,26 @@ function stopProcessesOf(root) {
   try {
     if (process.platform === 'win32') {
       const mine = `$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains('${root}')`
-      const command = `Get-CimInstance Win32_Process | Where-Object { ${mine} } | ForEach-Object { Stop-Process -Force -Id $_.ProcessId }`
-      execFileSync('powershell', ['-NoProfile', '-Command', command])
+      const command = `Get-CimInstance Win32_Process | Where-Object { ${mine} } | ForEach-Object { taskkill /F /T /PID $_.ProcessId }`
+      execFileSync('powershell', ['-NoProfile', '-Command', command], { stdio: 'pipe' })
     } else {
       execFileSync('pkill', ['-KILL', '-f', root])
     }
   } catch {
     // Nothing to stop
   }
+}
+
+/** Windows refuses for a moment after the last process has ended. */
+async function removeFolder(folder) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      return rmSync(folder, { recursive: true, force: true })
+    } catch {
+      await sleep(0.5)
+    }
+  }
+  console.error('Could not remove', folder)
 }
 
 async function run({ executableFolder, offload, scene, screenshot }) {
@@ -255,7 +267,7 @@ async function run({ executableFolder, offload, scene, screenshot }) {
       } catch {}
     }
     stopProcessesOf(root)
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+    await removeFolder(root)
   }
 }
 
