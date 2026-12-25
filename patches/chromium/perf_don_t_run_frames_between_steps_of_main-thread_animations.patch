@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Neil <4138956+nwparker@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 05:16:50 -0800
+Subject: perf: don't run frames between steps of main-thread animations
+
+An animation that can't run on the compositor makes the page produce main
+frames at the display's refresh rate, even if its values only change in steps.
+The blinking cursor of a terminal that is drawn with DOM elements changes twice
+per second, and costs as much as 60 frames per second do.
+
+If all values of an animation change in steps, wait for the next one, like for
+the end of an animation that runs on the compositor.
+
+This is part of features::kCompositorAnimationOffload, which is disabled by
+default.
+
+diff --git a/third_party/blink/renderer/core/DEPS b/third_party/blink/renderer/core/DEPS
+index db7a924b957e940b5bc22e2a4b063f7a099817a8..122b41b2d7d58cb47317e253a95ea2c5b9c41d97 100644
+--- a/third_party/blink/renderer/core/DEPS
++++ b/third_party/blink/renderer/core/DEPS
+@@ -71,6 +71,7 @@ include_rules = [
+     "+components/subresource_filter/core/common/scoped_rule.h",
+     "+components/performance_manager/public/mojom/coordination_unit.mojom-blink.h",
+     "+components/performance_manager/public/mojom/web_memory.mojom-blink.h",
++    "+components/viz/common/features.h",
+     "+components/viz/common/frame_timing_details.h",
+     "+components/viz/common/navigation_id.h",
+     "+components/viz/common/surfaces/tracked_element_rects.h",
+diff --git a/third_party/blink/renderer/core/animation/animation.cc b/third_party/blink/renderer/core/animation/animation.cc
+index ef3adf2530d97b04e624e0c51dcd68a36db39eca..a6845b759d815a102fc065cea0ecc2b0dd034af2 100644
+--- a/third_party/blink/renderer/core/animation/animation.cc
++++ b/third_party/blink/renderer/core/animation/animation.cc
+@@ -3431,6 +3431,15 @@ std::optional<AnimationTimeDelta> Animation::TimeToEffectChange() {
+   // If this animation has no effect, we can skip ticking it on main.
+   if (!HasActiveAnimationsOnCompositor() && !animation_has_no_effect_ &&
+       (content_->GetPhase() == Timing::kPhaseActive)) {
++    const auto* effect = DynamicTo<KeyframeEffect>(content_.Get());
++    if (effect && playback_rate_ > 0) {
++      if (const std::optional<AnimationTimeDelta> time_to_next_step =
++              effect->TimeToNextStep()) {
++        return std::min(*time_to_next_step,
++                        content_->TimeToForwardsEffectChange()) /
++               playback_rate_;
++      }
++    }
+     return AnimationTimeDelta();
+   }
+ 
+diff --git a/third_party/blink/renderer/core/animation/animation_test.cc b/third_party/blink/renderer/core/animation/animation_test.cc
+index 17279b4cbfb166b446a7e5466bfe8e8f1dc2c366..b57426092deb4cfffca0f6e5926d98fcff4354f4 100644
+--- a/third_party/blink/renderer/core/animation/animation_test.cc
++++ b/third_party/blink/renderer/core/animation/animation_test.cc
+@@ -33,11 +33,14 @@
+ #include <bit>
+ #include <memory>
+ #include <tuple>
++#include <utility>
+ 
+ #include "base/test/metrics/histogram_tester.h"
+ #include "base/test/run_until.h"
++#include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
+ #include "cc/trees/target_property.h"
++#include "components/viz/common/features.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "third_party/blink/public/web/web_document.h"
+@@ -1245,6 +1248,61 @@ TEST_P(AnimationAnimationTestNoCompositing,
+                    animation->TimeToEffectChange().value());
+ }
+ 
++// An animation that can't leave the main thread, such as that of a cursor's
++// color, needs no frames between its steps.
++TEST_P(AnimationAnimationTestNoCompositing, TimeToNextEffectWithSteps) {
++  base::test::ScopedFeatureList feature_list(
++      ::features::kCompositorAnimationOffload);
++  animation->cancel();
++  SetBodyInnerHTML("<div id='target'></div>");
++
++  const auto play = [&](scoped_refptr<TimingFunction> second_easing) {
++    StringKeyframeVector keyframes;
++    for (const auto& [offset, easing] :
++         {std::pair<double, scoped_refptr<TimingFunction>>(
++              0, StepsTimingFunction::Create(
++                     4, StepsTimingFunction::StepPosition::END)),
++          {0.5, second_easing},
++          {1, LinearTimingFunction::Shared()}}) {
++      auto* keyframe = MakeGarbageCollected<StringKeyframe>();
++      keyframe->SetCSSPropertyValue(
++          CSSPropertyID::kColor, offset == 0.5 ? "red" : "blue",
++          SecureContextMode::kInsecureContext, nullptr);
++      keyframe->SetOffset(offset);
++      keyframe->SetEasing(easing);
++      keyframes.push_back(keyframe);
++    }
++    Timing timing;
++    timing.iteration_duration = ANIMATION_TIME_DELTA_FROM_SECONDS(1);
++    timing.iteration_count = 2;
++    animation = timeline->Play(MakeGarbageCollected<KeyframeEffect>(
++        GetElementById("target"),
++        MakeGarbageCollected<StringKeyframeEffectModel>(keyframes), timing));
++    animation->setStartTime(MakeGarbageCollected<V8CSSNumberish>(0),
++                            ASSERT_NO_EXCEPTION);
++  };
++  const auto time_to_change = [&](double milliseconds) {
++    SimulateFrame(milliseconds);
++    return animation->TimeToEffectChange()->InMillisecondsF();
++  };
++
++  play(
++      StepsTimingFunction::Create(1, StepsTimingFunction::StepPosition::START));
++  EXPECT_NEAR(125, time_to_change(0), 0.01);
++  EXPECT_NEAR(120, time_to_change(130), 0.01);
++  EXPECT_NEAR(500, time_to_change(500), 0.01);
++  EXPECT_NEAR(100, time_to_change(900), 0.01);
++  EXPECT_NEAR(120, time_to_change(1130), 0.01);
++  // The current time is 1870 ms by then.
++  animation->setPlaybackRate(2);
++  EXPECT_NEAR(130 / 2, time_to_change(1500), 0.01);
++  animation->cancel();
++
++  // Doesn't hold its values in the second half.
++  play(LinearTimingFunction::Shared());
++  EXPECT_EQ(0, time_to_change(1605));
++}
++
+ TEST_P(AnimationAnimationTestNoCompositing, TimeToNextEffectWhenPaused) {
+   EXPECT_TIMEDELTA(AnimationTimeDelta(),
+                    animation->TimeToEffectChange().value());
+diff --git a/third_party/blink/renderer/core/animation/keyframe_effect.cc b/third_party/blink/renderer/core/animation/keyframe_effect.cc
+index ded531a932a2ab81f2536e53fb104aa71c76a1df..2db8d7bc927ec034adf58d0083c5f02f30a95f89 100644
+--- a/third_party/blink/renderer/core/animation/keyframe_effect.cc
++++ b/third_party/blink/renderer/core/animation/keyframe_effect.cc
+@@ -30,6 +30,11 @@
+ 
+ #include "third_party/blink/renderer/core/animation/keyframe_effect.h"
+ 
++#include <algorithm>
++#include <cmath>
++
++#include "base/feature_list.h"
++#include "components/viz/common/features.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_keyframe_effect_options.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_object_builder.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_keyframeeffectoptions_unrestricteddouble.h"
+@@ -932,6 +937,46 @@ AnimationTimeDelta KeyframeEffect::CalculateTimeToEffectChange(
+   }
+ }
+ 
++std::optional<AnimationTimeDelta> KeyframeEffect::TimeToNextStep() const {
++  if (!base::FeatureList::IsEnabled(::features::kCompositorAnimationOffload)) {
++    return std::nullopt;
++  }
++  const std::optional<double> progress = Progress();
++  const AnimationTimeDelta iteration_duration =
++      NormalizedTiming().iteration_duration;
++  if (!progress || iteration_duration.is_inf() ||
++      SpecifiedTiming().direction != Timing::PlaybackDirection::NORMAL ||
++      SpecifiedTiming().timing_function->GetType() !=
++          TimingFunction::Type::LINEAR) {
++    return std::nullopt;
++  }
++
++  std::optional<double> next_step;
++  for (const auto& group : Model()->GetPropertySpecificKeyframeGroups()) {
++    const auto& keyframes = group.value->Keyframes();
++    for (wtf_size_t i = 0; i + 1 < keyframes.size(); ++i) {
++      const double start = keyframes[i]->Offset();
++      const double end = keyframes[i + 1]->Offset();
++      if (*progress < start || *progress >= end) {
++        continue;
++      }
++      const auto* steps =
++          DynamicTo<StepsTimingFunction>(keyframes[i]->Easing());
++      if (!steps) {
++        return std::nullopt;
++      }
++      const double step = (end - start) / steps->NumberOfSteps();
++      next_step =
++          std::min(next_step.value_or(1),
++                   start + step * (std::floor((*progress - start) / step) + 1));
++    }
++  }
++  if (!next_step) {
++    return std::nullopt;
++  }
++  return iteration_duration * std::max(0.0, *next_step - *progress);
++}
++
+ std::optional<AnimationTimeDelta> KeyframeEffect::TimelineDuration() const {
+   if (GetAnimation() && GetAnimation()->TimelineInternal()) {
+     return GetAnimation()->TimelineInternal()->GetDuration();
+diff --git a/third_party/blink/renderer/core/animation/keyframe_effect.h b/third_party/blink/renderer/core/animation/keyframe_effect.h
+index f47858673fc584d601c2545b40c11c608a373f0b..0378f857ba43ad6d6ca0b8bd6c3545a05bd76cfd 100644
+--- a/third_party/blink/renderer/core/animation/keyframe_effect.h
++++ b/third_party/blink/renderer/core/animation/keyframe_effect.h
+@@ -157,6 +157,10 @@ class CORE_EXPORT KeyframeEffect final : public AnimationEffect {
+ 
+   void UpdateEffectTarget(PseudoElement* new_effect_target);
+ 
++  // How long an active effect that plays forwards keeps its values, because all
++  // of them change in steps. Nullopt if they may change with every frame.
++  std::optional<AnimationTimeDelta> TimeToNextStep() const;
++
+  private:
+   EffectModel::CompositeOperation CompositeInternal() const;
+ 

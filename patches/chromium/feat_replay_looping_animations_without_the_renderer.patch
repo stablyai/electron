@@ -4694,10 +4694,10 @@ index 0000000000000000000000000000000000000000..a208a182c251b61902e81d409aa934b4
 +#endif  // UI_ACCELERATED_WIDGET_MAC_CA_SAMPLED_ANIMATION_H_
 diff --git a/ui/accelerated_widget_mac/ca_sampled_animation.mm b/ui/accelerated_widget_mac/ca_sampled_animation.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..3bc8dec44b6965ac8772e502288035825faa5575
+index 0000000000000000000000000000000000000000..7a5306bf90ce9752ebf7434657471593547a330a
 --- /dev/null
 +++ b/ui/accelerated_widget_mac/ca_sampled_animation.mm
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,142 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4707,6 +4707,7 @@ index 0000000000000000000000000000000000000000..3bc8dec44b6965ac8772e50228803582
 +#include <QuartzCore/QuartzCore.h>
 +
 +#include <algorithm>
++#include <cmath>
 +
 +#include "base/time/time.h"
 +#include "components/viz/common/features.h"
@@ -4719,6 +4720,14 @@ index 0000000000000000000000000000000000000000..3bc8dec44b6965ac8772e50228803582
 +
 +NSString* const kTransformAnimationKey = @"sampledTransform";
 +NSString* const kOpacityAnimationKey = @"sampledOpacity";
++
++// Updates don't start together with the steps, so a step may show late by the
++// time between two updates. This limits it to 1/12 s for slow ones, too.
++float GetUpdateRateForSteps(float steps_per_second) {
++  constexpr float kMinUpdatesPerSecond = 12;
++  return steps_per_second *
++         std::max(1.0f, std::ceil(kMinUpdatesPerSecond / steps_per_second));
++}
 +
 +template <typename Sample, typename ToCAValue>
 +CAKeyframeAnimation* CreateAnimation(
@@ -4734,6 +4743,11 @@ index 0000000000000000000000000000000000000000..3bc8dec44b6965ac8772e50228803582
 +  }
 +  animation.values = values;
 +
++  // The window server composites the screen for every update, which costs far
++  // more than the update itself, and looks for one at the full refresh rate
++  // unless it is told otherwise.
++  const float frame_rate = static_cast<float>(
++      std::max(1, features::kCompositorAnimationOffloadFrameRate.Get()));
 +  if (track.discrete) {
 +    // Values are held from their key time until the next one, so there has to
 +    // be an additional one for the end.
@@ -4744,12 +4758,14 @@ index 0000000000000000000000000000000000000000..3bc8dec44b6965ac8772e50228803582
 +    }
 +    animation.keyTimes = key_times;
 +    animation.calculationMode = kCAAnimationDiscrete;
++    const float update_rate = GetUpdateRateForSteps(
++        track.steps() / static_cast<float>(track.period.InSecondsF()));
++    if (update_rate < frame_rate) {
++      animation.preferredFrameRateRange =
++          CAFrameRateRangeMake(update_rate, frame_rate, update_rate);
++    }
 +  } else {
 +    animation.calculationMode = kCAAnimationLinear;
-+    // The window server composites the screen for every update, which costs far
-+    // more than the update itself.
-+    const float frame_rate = static_cast<float>(
-+        std::max(1, features::kCompositorAnimationOffloadFrameRate.Get()));
 +    animation.preferredFrameRateRange =
 +        CAFrameRateRangeMake(frame_rate, frame_rate, frame_rate);
 +  }
@@ -4826,10 +4842,10 @@ index 0000000000000000000000000000000000000000..3bc8dec44b6965ac8772e50228803582
 +}  // namespace ui
 diff --git a/ui/accelerated_widget_mac/ca_sampled_animation_unittest.mm b/ui/accelerated_widget_mac/ca_sampled_animation_unittest.mm
 new file mode 100644
-index 0000000000000000000000000000000000000000..98f20e9eb215e6fe1b84ea8c80c16bf2dee003b3
+index 0000000000000000000000000000000000000000..8bac38e8d391a5b3316dd9fa7e42a508e5b22f15
 --- /dev/null
 +++ b/ui/accelerated_widget_mac/ca_sampled_animation_unittest.mm
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,182 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4841,6 +4857,7 @@ index 0000000000000000000000000000000000000000..98f20e9eb215e6fe1b84ea8c80c16bf2
 +#include <cmath>
 +#include <memory>
 +#include <utility>
++#include <vector>
 +
 +#include "base/time/time.h"
 +#include "testing/gtest/include/gtest/gtest.h"
@@ -4952,6 +4969,28 @@ index 0000000000000000000000000000000000000000..98f20e9eb215e6fe1b84ea8c80c16bf2
 +  CAKeyframeAnimation* opacity = GetOnlyAnimation(content_layer());
 +  EXPECT_NEAR(opacity.beginTime, (origin - kPeriod).since_origin().InSecondsF(),
 +              1e-3);
++}
++
++// Otherwise the window server looks for updates at the full refresh rate.
++TEST_F(CASampledAnimationTest, UpdatesInStepWithSteps) {
++  const auto get_update_rate = [&](size_t steps_per_second) {
++    std::vector<float> samples(steps_per_second);
++    for (size_t i = 0; i < samples.size(); ++i) {
++      samples[i] = i % 2;
++    }
++    Commit(gfx::SampledAnimation::Create({}, {.origin = kOrigin,
++                                              .period = base::Seconds(1),
++                                              .discrete = true,
++                                              .samples = std::move(samples)}));
++    return GetOnlyAnimation(content_layer()).preferredFrameRateRange.preferred;
++  };
++  EXPECT_EQ(12, get_update_rate(12));
++  EXPECT_EQ(15, get_update_rate(15));
++  // Slow steps would show up to half a second late.
++  EXPECT_EQ(12, get_update_rate(2));
++  EXPECT_EQ(16, get_update_rate(8));
++  // Too fast to be limited without losing steps.
++  EXPECT_EQ(0, get_update_rate(50));
 +}
 +
 +TEST_F(CASampledAnimationTest, KeepsRunningWhileUnchanged) {
