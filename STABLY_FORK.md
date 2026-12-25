@@ -92,6 +92,27 @@ interface, permission or API is exposed to pages.
 
 ## Benchmarks and tests
 
+CPU time in percent of one core, stock Electron 45.8.2 → `v45.8.2-stably.2` with the feature on. Medians of 3 runs of
+10 seconds; the fork with the feature off is the same as stock.
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| 1 spinner | 3.7 → 0.1 (+25 → 13) | 12 → 7.5 | 8.0 → 3.9 |
+| 50 spinners | 7.5 → 0.1 (+33 → 18) | 14 → 7.4 | 9.8 → 4.5 |
+| 50 spinners, 12 steps per second | 3.5 → 0.1 (+10 → 9.5) | 7.9 → 4.0 | 4.1 → 2.1 |
+| 30 pulsing skeletons | 6.2 → 0.1 (+30 → 17) | 13 → 7.3 | 9.1 → 4.2 |
+| 10 skeletons with a moving highlight | 4.7 → 0.1 (+28 → 16) | 11 → 6.5 | 8.2 → 4.1 |
+| 20 stepped spinners and 10 pulsing dots | 2.8 → 0.1 (+11 → 7.7) | 6.8 → 3.5 | 3.8 → 1.9 |
+| Blinking terminal cursor (steps, in the page) | 2.6 → 1.4 (+2.0 → 3.1) | 5.2 → 1.6 | 2.8 → 1.1 |
+| Spinners while text streams in | 11 → 6.0 (+36 → 25) | 15 → 12 | 11 → 7.8 |
+| 10 repainting shimmers (not covered) | 22 → 20 (+34 → 34) | 23 → 22 | 15 → 15 |
+
+- **macOS** (MacBook Air M4, 60 Hz): the app, and what WindowServer uses in brackets. It has to put every new picture on
+  the screen, whoever draws it. It also works for all other apps, so differences of 1 or 2 in brackets are noise.
+- **Windows** (Core Ultra 7 270K Plus): the app only. Windows' own compositor couldn't be measured.
+- **Linux** (Core i7-13850HX, Wayland, 60 Hz): the app and the compositor (Weston). Rows with 12 steps per second are
+  medians of 9 runs.
+
 [`stably/bench`](stably/bench) has the scripts that all numbers here come from:
 
 ```bash
