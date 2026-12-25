@@ -131,7 +131,13 @@ app.whenReady()
       writeFileSync(options.output, JSON.stringify({ error: String(error?.stack ?? error) }))
   )
   .finally(() => {
-    app.on('quit', () => rmSync(userData, { recursive: true, force: true }))
+    app.on('quit', () => {
+      try {
+        rmSync(userData, { recursive: true, force: true })
+      } catch {
+        // Windows still has some of these files open. Throwing would open a dialog that nobody closes.
+      }
+    })
     app.quit()
   })
 app.on('window-all-closed', () => {})
