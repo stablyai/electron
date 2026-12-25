@@ -47,3 +47,10 @@ test('sprite urls are quoted', () => {
   const markup = render(NativeLoader, { kind: 'sprite', frames: 8, spriteUrl: 'a"); color: red; x("' })
   assert.match(markup, /url\(&quot;a\\&quot;\); color: red; x\(\\&quot;&quot;\)/)
 })
+
+test('loaders align their own animations, and leave those of className alone', () => {
+  const animations = [{ animationName: 'snl-rotate' }, { animationName: 'fade-in' }, {}]
+  const { onAnimationStart } = NativeLoader({ kind: 'arc' }).props
+  onAnimationStart({ currentTarget: { getAnimations: () => animations } })
+  assert.deepEqual(animations.map(({ startTime }) => startTime), [0, undefined, undefined])
+})

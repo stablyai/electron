@@ -53,6 +53,7 @@ import '@stablyai/electron-native-loaders/styles.css'
 Every `kind` takes `speed` (`fast`, `normal`, `slow`), `color` (otherwise it has the color of the text), `className`, and
 `label` for screen readers. Loaders of the same kind stay in phase no matter when they were mounted, unless you pass
 `sync={false}`. Everything holds still if the user prefers reduced motion.
+`dots` and `pulse` draw slightly outside of their box, so leave some room around them.
 
 `ShimmerText` dims the letters with a band of the `background` color instead of the usual `background-clip: text`
 gradient, which has to repaint the text on every frame. Without a solid `background` it pulses.

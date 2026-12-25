@@ -95,10 +95,15 @@
 .snl-text {
   position: relative;
   display: inline-block;
-  overflow: hidden;
+}
+
+.snl-text {
+  /* `hidden` would lift the text above its line, and cut off a g in a tight one. */
+  overflow: clip visible;
 }
 
 .snl-skeleton {
+  overflow: hidden;
   border-radius: 4px;
   background-color: var(--snl-skeleton, color-mix(in srgb, currentColor 10%, transparent));
 }

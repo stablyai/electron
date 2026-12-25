@@ -36,7 +36,10 @@ const PHASES = 12
 
 function alignPhase(event: AnimationEvent<HTMLElement>): void {
   for (const animation of event.currentTarget.getAnimations({ subtree: true })) {
-    animation.startTime = 0
+    // Not those that come with `className`.
+    if ((animation as CSSAnimation).animationName?.startsWith('snl-')) {
+      animation.startTime = 0
+    }
   }
 }
 
