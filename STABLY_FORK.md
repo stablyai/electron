@@ -100,21 +100,27 @@ CPU time in percent of one core, stock Electron 45.8.2 → `v45.8.2-stably.2` wi
 
 | | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| 1 spinner | 3.7 → 0.1 (+25 → 13) | 12 → 7.5 | 8.0 → 3.9 |
-| 50 spinners | 7.5 → 0.1 (+33 → 18) | 14 → 7.4 | 9.8 → 4.5 |
-| 50 spinners, 12 steps per second | 3.5 → 0.1 (+10 → 9.5) | 7.9 → 4.0 | 4.1 → 2.1 |
-| 30 pulsing skeletons | 6.2 → 0.1 (+30 → 17) | 13 → 7.3 | 9.1 → 4.2 |
-| 10 skeletons with a moving highlight | 4.7 → 0.1 (+28 → 16) | 11 → 6.5 | 8.2 → 4.1 |
-| 20 stepped spinners and 10 pulsing dots | 2.8 → 0.1 (+11 → 7.7) | 6.8 → 3.5 | 3.8 → 1.9 |
-| Blinking terminal cursor (steps, in the page) | 2.6 → 1.4 (+2.0 → 3.1) | 5.2 → 1.6 | 2.8 → 1.1 |
-| Spinners while text streams in | 11 → 6.0 (+36 → 25) | 15 → 12 | 11 → 7.8 |
-| 10 repainting shimmers (not covered) | 22 → 20 (+34 → 34) | 23 → 22 | 15 → 15 |
+| 1 spinner | 3.7 → 0.1 (+25 → 13) | 14 → 7.7 | 8.0 → 3.9 |
+| 50 spinners | 7.5 → 0.1 (+33 → 18) | 17 → 9.3 | 9.8 → 4.5 |
+| 50 spinners, 12 steps per second | 3.5 → 0.1 (+10 → 9.5) | 7.9 → 5.9 | 4.1 → 2.1 |
+| 30 pulsing skeletons | 6.2 → 0.1 (+30 → 17) | 15 → 8.3 | 9.1 → 4.2 |
+| 10 skeletons with a moving highlight | 4.7 → 0.1 (+28 → 16) | 16 → 6.8 | 8.2 → 4.1 |
+| 20 stepped spinners and 10 pulsing dots | 2.8 → 0.1 (+11 → 7.7) | 7.1 → 4.0 | 3.8 → 1.9 |
+| Blinking terminal cursor (steps, in the page) | 2.6 → 1.4 (+2.0 → 3.1) | 5.3 → 2.0 | 2.8 → 1.1 |
+| Spinners while text streams in | 11 → 6.0 (+36 → 25) | 20 → 12 | 11 → 7.8 |
+| 10 repainting shimmers (not covered) | 22 → 20 (+34 → 34) | 25 → 27 | 15 → 15 |
 
 - **macOS** (MacBook Air M4, 60 Hz): the app, and what WindowServer uses in brackets. It has to put every new picture on
   the screen, whoever draws it. It also works for all other apps, so differences of 1 or 2 in brackets are noise.
-- **Windows** (Core Ultra 7 270K Plus): the app only. Windows' own compositor couldn't be measured.
+- **Windows** (Core Ultra 7 270K Plus): the app only. Windows' own compositor couldn't be measured. Medians of 9 runs, as
+  single ones vary a lot with other work on that computer. The repainting shimmers have 21 runs, the last 12 of them with
+  stock Electron twice: these two came out at 26 and 29, the fork at 27 (off) and 29 (on).
 - **Linux** (Core i7-13850HX, Wayland, 60 Hz): the app and the compositor (Weston). Rows with 12 steps per second are
   medians of 9 runs.
+
+In [Orca](https://github.com/stablyai/orca) itself, with 12 agents working (`stably/bench/orca.mjs`), the renderer goes
+from 12 frames per second to 0. Renderer, GPU process and compositor together go from 3.4 to 1.6 on Linux, and without
+the compositor from 7.8 to 3.4 on Windows.
 
 [`stably/bench`](stably/bench) has the scripts that all numbers here come from:
 
