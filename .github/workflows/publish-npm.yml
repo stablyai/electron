@@ -1,6 +1,8 @@
 name: Publish @stablyai/electron-native-loaders
 
-# Push a tag native-loaders-v<version> to publish; run by hand for a rehearsal.
+# Push a tag native-loaders-v<version> to stage that version. Then a maintainer has to approve it with their second factor,
+# on npmjs.com or with `npm stage list @stablyai/electron-native-loaders` and `npm stage approve <id>`.
+# Run by hand for a rehearsal.
 on:
   workflow_dispatch:
   push:
@@ -33,4 +35,4 @@ jobs:
       - name: Check the tag
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "native-loaders-v$(node -p 'require("./package.json").version')"
-      - run: npm publish --access public ${{ github.ref_type != 'tag' && '--dry-run' || '--provenance' }}
+      - run: npm stage publish --access public ${{ github.ref_type != 'tag' && '--dry-run' || '--provenance' }}
