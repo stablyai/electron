@@ -165,6 +165,21 @@ async function measureApp(app, page, userData) {
   }
 }
 
+/** Orca's terminals outlive it. Their command line has the path of the profile. */
+function stopProcessesOf(root) {
+  try {
+    if (process.platform === 'win32') {
+      const mine = `$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains('${root}')`
+      const command = `Get-CimInstance Win32_Process | Where-Object { ${mine} } | ForEach-Object { Stop-Process -Force -Id $_.ProcessId }`
+      execFileSync('powershell', ['-NoProfile', '-Command', command])
+    } else {
+      execFileSync('pkill', ['-KILL', '-f', root])
+    }
+  } catch {
+    // Nothing to stop
+  }
+}
+
 async function run({ executableFolder, offload, scene, screenshot }) {
   const { root, repository } = createRepository()
   const userData = path.join(root, 'user-data')
@@ -239,7 +254,8 @@ async function run({ executableFolder, offload, scene, screenshot }) {
         process.kill(pid, 'SIGKILL')
       } catch {}
     }
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+    stopProcessesOf(root)
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
   }
 }
 
