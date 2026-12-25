@@ -127,6 +127,7 @@
       transform: scale(0.999, 0.997);
       opacity: 0.9962;
     }
+    .caption { position: fixed; bottom: 12px; left: 16px; margin: 0; font: 13px system-ui; color: #9aa4b2; }
   </style>
   <div id="stage"></div>
   <pre id="log"></pre>
@@ -186,5 +187,10 @@
     const parameters = new URLSearchParams(location.search)
     document.documentElement.toggleAttribute('data-animation-offload', parameters.has('offload'))
     scenarios[parameters.get('scenario')]()
+    // Whoever sees the window may think that something is stuck.
+    const caption = document.createElement('p')
+    caption.className = 'caption'
+    caption.textContent = `Benchmark “${parameters.get('scenario')}”${parameters.get('scenario') === 'idle' ? ': these don’t move on purpose, for comparison' : ''}. This window closes by itself.`
+    document.body.append(caption)
   </script>
 </html>

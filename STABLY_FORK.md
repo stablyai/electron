@@ -121,3 +121,8 @@ Those marked loaders with special `opacity` values like `0.9962`, which rotated 
 them, and had seven fixed shapes. That is gone, together with `process.versions.nativeLoaders`. Replace such elements by
 regular CSS animations or version 1 of the npm package, and `DelegatedCompositing:mode/full` by
 `CompositorAnimationOffload`.
+
+On Windows, those shapes were animated by the system (DirectComposition), which needed Chromium's unfinished
+`DelegatedCompositing` for the whole window. Now the GPU process draws them. For those shapes that costs this app more than
+before; everything else costs less. Letting DirectComposition replay the loops, like CoreAnimation does, is possible but
+hasn't been done, as we couldn't measure yet what it costs in Windows' own compositor.
