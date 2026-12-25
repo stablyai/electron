@@ -80,12 +80,23 @@ jobs:
               output.write(f"electron_version={version.split('-')[0]}\n")
           PY
 
+  blacksmith:
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 2
+    steps:
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h / | cat
+
   build:
-    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    name: ${{ matrix.platform }}-${{ matrix.arch }} on ${{ matrix.runner }}
     needs: plan
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+      matrix:
+        include:
+          - { platform: darwin, arch: arm64, runner: macos-26, jobs: 4, minutes: 310 }
+          - { platform: darwin, arch: x64, runner: macos-15-intel, jobs: 5, minutes: 310 }
+          - { platform: darwin, arch: x64, runner: macos-26, jobs: 4, minutes: 310 }
+          - { platform: darwin, arch: arm64, runner: macos-26-xlarge, jobs: 6, minutes: 20 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     defaults:
@@ -102,6 +113,10 @@ jobs:
       SCCACHE_IDLE_TIMEOUT: 0 # Linking takes longer than the default.
 
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf ~/Library/Android /Library/Developer/CoreSimulator &
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h / | cat
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: electron-fork
@@ -176,9 +191,15 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --start-server || true; fi
-          e build electron:electron_dist_zip electron:electron_symbols -- -j ${{ matrix.jobs }}
+          df -h /System/Volumes/Data | cat
+          (sleep $((${{ matrix.minutes }} * 60)); touch "$RUNNER_TEMP/stopped"; pkill -INT -x ninja) &
+          (while sleep 300; do sysctl vm.swapusage vm.loadavg; df -h /System/Volumes/Data | tail -1; sccache --show-stats | grep -E "^(Cache (hits|misses) +|Average)"; done) &
+          built=0; e build electron:electron_dist_zip electron:electron_symbols -- -j ${{ matrix.jobs }} || built=$?
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --show-stats || true; fi
           cd "$GITHUB_WORKSPACE"
+          cp "$RUNNER_TEMP/electron-build/src/out/Release/.ninja_log" ninja.log
+          if [ -e "$RUNNER_TEMP/stopped" ]; then echo "Stopped after ${{ matrix.minutes }} minutes"; exit 0; fi
+          [ $built = 0 ]
           name=electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH
           cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" "$name.zip"
           python3 "$RUNNER_TEMP/electron-build/src/electron/stably/release/zip-symbols.py" \
@@ -186,76 +207,20 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: electron-${{ matrix.platform }}-${{ matrix.arch }}
+          name: electron-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.runner }}
           path: electron-v*-${{ matrix.arch }}.zip
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: symbols-${{ matrix.platform }}-${{ matrix.arch }}
+          name: symbols-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.runner }}
           path: electron-v*-symbols.zip
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
-
-  # Most builds are cross-compiled, so this is the first time that they run.
-  check:
-    name: Check ${{ matrix.platform }}-${{ matrix.arch }}
-    needs: [plan, build]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
-    runs-on: ${{ matrix.tester }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          persist-credentials: false
-          sparse-checkout: stably
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: electron-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist
-      - name: Check that it starts, looks right and runs animations without the renderer
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          VERSION: ${{ needs.plan.outputs.electron_version }}
-        run: |
-          case "$PLATFORM" in
-            darwin) ditto -xk dist/electron-*.zip app; run=("$PWD/app/Electron.app/Contents/MacOS/Electron") ;;
-            win32) 7z x -oapp dist/electron-*.zip >/dev/null; run=("$PWD/app/electron.exe") ;;
-            linux)
-              unzip -q dist/electron-*.zip -d app
-              sudo apt-get update
-              sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64
-              run=(xvfb-run -a -s "-screen 0 1280x900x24" "$PWD/app/electron" --no-sandbox --ozone-platform=x11)
-              ;;
-          esac
-          stably/release/check.sh "$VERSION" "${run[@]}"
-
-  publish:
-    needs: [plan, build, check]
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: stably
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: dist
-          merge-multiple: true
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/electron-*.zip
-      - name: Add to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: stably/release/upload.sh "${{ needs.plan.outputs.tag }}" dist/electron-*.zip
+          name: log-${{ matrix.arch }}-${{ matrix.runner }}
+          path: ninja.log
+          if-no-files-found: ignore
+          retention-days: 7
