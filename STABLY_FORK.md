@@ -70,7 +70,7 @@ The renderer has to keep going for an animation that
 
 Listening to `animationiteration` wakes the page several times per loop, and React does that on every root. If nothing in
 your app uses the event, skip that listener before you create the first root, as
-[Orca does](https://github.com/stablyai/orca/pull/82854).
+[Orca does](https://github.com/stablyai/orca/pull/90543).
 
 ## How it works
 
