@@ -1,10 +1,10 @@
 name: Release Stably Electron
 
-# Pushing a tag builds everything and adds it to a draft release. macOS is only
-# included if the repository variable MAC_RUNNER names a runner for it;
-# otherwise see stably/release/README.md for how to add local builds.
+# Pushing a tag builds everything and adds it to a draft release. Running it by
+# hand builds without releasing anything.
 #
-# Running it by hand builds without releasing anything.
+# Compiling happens on WarpBuild and costs money: see stably/release/README.md.
+# Everything else runs on GitHub's runners, which are free for public repositories.
 on:
   push:
     tags:
@@ -36,10 +36,10 @@ jobs:
           sparse-checkout: stably
       - id: plan
         env:
-          TARGETS: ${{ inputs.targets || 'win32-x64 win32-arm64 linux-x64 linux-arm64' }}
-          LINUX_RUNNER: ${{ vars.LINUX_RUNNER || 'electron-linux-32core' }}
-          WIN_RUNNER: ${{ vars.WIN_RUNNER || 'electron-win-32core' }}
-          MAC_RUNNER: ${{ vars.MAC_RUNNER }}
+          TARGETS: ${{ inputs.targets || 'darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-arm64 win32-x64' }}
+          LINUX_RUNNER: ${{ vars.LINUX_RUNNER || 'warp-ubuntu-2404-x64-16x-xfast' }}
+          WIN_RUNNER: ${{ vars.WIN_RUNNER || 'warp-windows-2025-x64-32x' }}
+          MAC_RUNNER: ${{ vars.MAC_RUNNER || 'warp-macos-26-arm64-12x' }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -49,11 +49,10 @@ jobs:
           if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
               raise SystemExit(f"stably/VERSION is {version}, but the tag is {os.environ['GITHUB_REF_NAME']}")
 
-          mac_runner = os.environ["MAC_RUNNER"]
           runners = {
-              "linux": (os.environ["LINUX_RUNNER"], 28),
-              "win32": (os.environ["WIN_RUNNER"], 20),
-              "darwin": (mac_runner, 12),
+              "linux": os.environ["LINUX_RUNNER"],
+              "win32": os.environ["WIN_RUNNER"],
+              "darwin": os.environ["MAC_RUNNER"],
           }
           testers = {
               "linux-x64": "ubuntu-24.04",
@@ -63,16 +62,12 @@ jobs:
               "darwin-x64": "macos-15-intel",
               "darwin-arm64": "macos-15",
           }
-          targets = os.environ["TARGETS"].split()
-          if os.environ["GITHUB_REF_TYPE"] == "tag" and mac_runner:
-              targets += ["darwin-arm64", "darwin-x64"]
           include = []
-          for target in targets:
-              platform, arch = target.split("-")
-              runner, jobs = runners[platform]
-              if arch not in ("x64", "arm64") or not runner:
+          for target in os.environ["TARGETS"].split():
+              if target not in testers:
                   raise SystemExit(f"Can't build {target}")
-              include.append({"platform": platform, "arch": arch, "runner": runner, "jobs": jobs, "tester": testers[target]})
+              platform, arch = target.split("-")
+              include.append({"platform": platform, "arch": arch, "runner": runners[platform], "tester": testers[target]})
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"matrix={json.dumps({'include': include})}\n")
@@ -176,7 +171,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --start-server || true; fi
-          e build electron:electron_dist_zip electron:electron_symbols -- -j ${{ matrix.jobs }}
+          e build electron:electron_dist_zip electron:electron_symbols
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --show-stats || true; fi
           cd "$GITHUB_WORKSPACE"
           name=electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH
