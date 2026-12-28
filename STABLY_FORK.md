@@ -55,15 +55,22 @@ for each frame of the display. An example is the blinking cursor of a terminal t
 The renderer has to keep going for an animation that
 
 - animates anything else, such as `background-position`, `width`, `filter` or a custom property;
-- moves a bitmap (`<img>`, `<canvas>`, `<video>`); use an inline SVG or a background image;
+- moves a bitmap: `<canvas>`, `<video>`, or an element that draws nothing but one image, be it an `<img>` or a background.
+  For images, also add `background-image: linear-gradient(transparent, transparent)`, or use an inline SVG;
 - moves something that has to be drawn as a group first: `filter`, `backdrop-filter`, `mask`, `mix-blend-mode`, a rounded
   `overflow: hidden`, or `opacity` on an element with several overlapping layers;
+- sweeps through a rounded box with `overflow: hidden`, such as a shimmer in a card, if nothing else in there has a layer of
+  its own. Give the box that it sweeps through `will-change: transform`;
 - is nested in another looping transform, or in a scroller that moves along with it;
 - leaves the plane of the screen (3D);
 - is much larger than the window;
 - can't be approximated to within a quarter of a pixel by 128 samples per loop, for example because something flashes by
   within a fraction of a percent of it;
 - has more than two keyframes and an `easing` of its own (in the Web Animations API; the one of CSS is per keyframe).
+
+Listening to `animationiteration` wakes the page several times per loop, and React does that on every root. If nothing in
+your app uses the event, skip that listener before you create the first root, as
+[Orca does](https://github.com/stablyai/orca/pull/82854).
 
 ## How it works
 

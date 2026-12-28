@@ -74,6 +74,12 @@
   overflow: hidden;
 }
 
+/* Without a layer of its own, a box that something sweeps through keeps the renderer busy inside of a rounded card. */
+.snl-kind-progress,
+.snl-skeleton {
+  will-change: transform;
+}
+
 .snl-kind-progress {
   background-color: color-mix(in srgb, currentColor 15%, transparent);
 }

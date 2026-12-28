@@ -10,6 +10,8 @@ export type AuditedAnimation = {
 
 const OFFLOADABLE_PROPERTIES = new Set(['transform', 'rotate', 'scale', 'translate', 'opacity'])
 const KEYFRAME_FIELDS = new Set(['offset', 'computedOffset', 'easing', 'composite'])
+// Images that are alone in their layer are moved as bitmaps.
+const INVISIBLE_BACKGROUND = 'background-image: linear-gradient(transparent, transparent)'
 const BITMAPS = 'img, picture, video, canvas, iframe, webview, embed, object'
 const OUT_OF_PLANE = /rotate[XY]\(|rotate3d|translateZ|translate3d\([^)]*,[^)]*,\s*(?!0(px)?\s*\))|matrix3d|perspective|scale[Z3]/i
 
@@ -90,9 +92,15 @@ export function auditAnimations(root: Document = document): AuditedAnimation[] {
       if (width * height * scale * scale > maxArea) {
         reasons.push('is on an element that is much larger than the window')
       }
-      const bitmap = element.matches(BITMAPS) ? element : element.querySelector(BITMAPS)
+      const bitmap = [element, ...element.querySelectorAll(BITMAPS)].find(
+        (part) => part.matches(BITMAPS) && !(part.matches('img') && view.getComputedStyle(part).backgroundImage !== 'none')
+      )
       if (bitmap) {
-        reasons.push(`moves a <${describe(bitmap)}>; use an inline SVG or a background image`)
+        const hint = bitmap.matches('img') ? `also give it ${INVISIBLE_BACKGROUND}` : 'use an inline SVG'
+        reasons.push(`moves a <${describe(bitmap)}>; ${hint}`)
+      }
+      if (element.childNodes.length === 0 && /^url\((?!.*(svg|gradient\())/.test(own.backgroundImage)) {
+        reasons.push(`draws nothing but an image; add a second ${INVISIBLE_BACKGROUND}`)
       }
     }
 

@@ -54,3 +54,8 @@ test('loaders align their own animations, and leave those of className alone', (
   onAnimationStart({ currentTarget: { getAnimations: () => animations } })
   assert.deepEqual(animations.map(({ startTime }) => startTime), [0, undefined, undefined])
 })
+
+test('what sweeps through a box, or is only an image, gets what it needs to be offloaded', () => {
+  assert.match(css, /\.snl-kind-progress,\n\.snl-skeleton \{\n  will-change: transform;/)
+  assert.match(render(NativeLoader, { kind: 'sprite', frames: 8, spriteUrl: 'a.png' }), /url\([^)]*\), linear-gradient\(/)
+})

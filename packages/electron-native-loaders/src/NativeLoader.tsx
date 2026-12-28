@@ -146,7 +146,8 @@ export function NativeLoader(props: NativeLoaderProps): JSX.Element {
       style = { width: size, height: size }
       children = part('sprite', frames * 0.1 * speed, 0, {
         width: size * frames,
-        backgroundImage: `url(${JSON.stringify(spriteUrl)})`,
+        // An image alone in its layer can't be offloaded.
+        backgroundImage: `url(${JSON.stringify(spriteUrl)}), linear-gradient(transparent, transparent)`,
         animationTimingFunction: `steps(${frames})`
       })
       break
