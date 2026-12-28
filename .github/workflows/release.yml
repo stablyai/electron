@@ -150,6 +150,7 @@ jobs:
           print("\n".join(config["gen"]["args"]))
           PY
           e sync --no-history --no-rebase
+          df -h "$RUNNER_TEMP"
 
       - name: Install the sysroot for ARM
         if: matrix.platform == 'linux' && matrix.arch == 'arm64'
@@ -173,6 +174,7 @@ jobs:
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --start-server || true; fi
           e build electron:electron_dist_zip electron:electron_symbols
           if [ -n "$SCCACHE_BUCKET" ]; then sccache --show-stats || true; fi
+          df -h "$RUNNER_TEMP"
           cd "$GITHUB_WORKSPACE"
           name=electron-v$ELECTRON_VERSION-$PLATFORM-$ARCH
           cp "$RUNNER_TEMP/electron-build/src/out/Release/dist.zip" "$name.zip"
