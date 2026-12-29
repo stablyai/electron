@@ -96,6 +96,75 @@ describe('debugger module', () => {
     });
   });
 
+  describe('binary debugger replies', () => {
+    beforeEach(async () => {
+      await w.webContents.loadURL('about:blank');
+      w.webContents.debugger.attach('1.3', { binary: true });
+    });
+
+    it('returns JSON bytes only for requested commands and preserves events', async () => {
+      const dbg = w.webContents.debugger;
+      const event = once(dbg, 'message');
+      expect(await dbg.sendCommand('Runtime.enable')).toEqual({});
+      const [, method, params] = await event;
+      expect(method).toBe('Runtime.executionContextCreated');
+      expect(params.context.id).toBeTypeOf('number');
+
+      const args = { expression: '"中文"' };
+      const [raw, ordinary] = await Promise.all([
+        dbg.sendCommand('Runtime.evaluate', args, undefined, { raw: true }),
+        dbg.sendCommand('Runtime.evaluate', args)
+      ]);
+      expect(Buffer.isBuffer(raw)).toBe(true);
+      expect(JSON.parse(raw.toString())).toEqual({ id: expect.any(Number), result: ordinary });
+      expect(ordinary.result.value).toBe('中文');
+    });
+
+    it('keeps the session id on flattened replies', async () => {
+      const dbg = w.webContents.debugger;
+      const { targetInfo } = await dbg.sendCommand('Target.getTargetInfo');
+      const { sessionId } = await dbg.sendCommand('Target.attachToTarget', {
+        targetId: targetInfo.targetId, flatten: true
+      });
+      const raw = await dbg.sendCommand('Accessibility.getFullAXTree', {}, sessionId, { raw: true });
+      const reply = JSON.parse(raw.toString());
+      expect(reply.sessionId).toBe(sessionId);
+      expect(reply.result.nodes.length).toBeGreaterThan(0);
+    });
+
+    it('rejects raw protocol errors', async () => {
+      const promise = w.webContents.debugger.sendCommand('Test', {}, undefined, { raw: true });
+      await expect(promise).rejects.toThrow("'Test' wasn't found");
+    });
+
+    it('rejects a raw reply when detached during conversion', async () => {
+      const dbg = w.webContents.debugger;
+      await w.webContents.executeJavaScript(`document.body.innerHTML = '<button>Click</button>'.repeat(4000); void 0`);
+
+      const pending = dbg.sendCommand('Accessibility.getFullAXTree', {}, undefined, { raw: true });
+      // Let the renderer answer the tree request before detaching.
+      await dbg.sendCommand('Runtime.evaluate', { expression: '1' });
+      dbg.detach();
+      await expect(pending).rejects.toThrow('target closed while handling command');
+
+      dbg.attach('1.3', { binary: true });
+      const result = await dbg.sendCommand('Runtime.evaluate', { expression: '42' });
+      expect(result.result.value).toBe(42);
+    });
+
+    it('rejects pending replies on detach and resets the protocol on reattach', async () => {
+      const dbg = w.webContents.debugger;
+      const pending = dbg.sendCommand('Runtime.evaluate', {
+        expression: 'new Promise(() => {})', awaitPromise: true
+      }, undefined, { raw: true });
+      dbg.detach();
+      await expect(pending).rejects.toThrow('target closed while handling command');
+      dbg.attach();
+      const result = await dbg.sendCommand('Runtime.evaluate', { expression: '42' }, undefined, { raw: true });
+      expect(result.result.value).toBe(42);
+    });
+  });
+
   describe('debugger.sendCommand', () => {
     let server: http.Server;
 

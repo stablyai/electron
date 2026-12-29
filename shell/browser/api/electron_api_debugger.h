@@ -6,10 +6,13 @@
 #define ELECTRON_SHELL_BROWSER_API_ELECTRON_API_DEBUGGER_H_
 
 #include <map>
+#include <set>
+#include <string>
 
 #include "base/values.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "gin/weak_cell.h"
 #include "gin/wrappable.h"
 #include "shell/browser/event_emitter_mixin.h"
 
@@ -47,6 +50,7 @@ class Debugger final : public gin::Wrappable<Debugger>,
       v8::Isolate* isolate) override;
   const gin::WrapperInfo* wrapper_info() const override;
   const char* GetHumanReadableName() const override;
+  void Trace(cppgc::Visitor*) const override;
 
   const char* GetClassName() const { return "Debugger"; }
 
@@ -56,6 +60,7 @@ class Debugger final : public gin::Wrappable<Debugger>,
 
  protected:
   // content::DevToolsAgentHostClient:
+  bool UsesBinaryProtocol() override;
   void AgentHostClosed(content::DevToolsAgentHost* agent_host) override;
   void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
                                base::span<const uint8_t> message) override;
@@ -72,11 +77,15 @@ class Debugger final : public gin::Wrappable<Debugger>,
   void Detach();
   v8::Local<v8::Promise> SendCommand(gin::Arguments* args);
   void ClearPendingRequests();
+  void FinishRawReply(int id, std::string json);
 
   scoped_refptr<content::DevToolsAgentHost> agent_host_;
 
   PendingRequestMap pending_requests_;
   int previous_request_id_ = 0;
+  bool binary_ = false;
+  std::set<int> raw_requests_;
+  gin::WeakCellFactory<Debugger> weak_factory_{this};
 };
 
 }  // namespace electron::api

@@ -63,9 +63,12 @@ Emitted whenever the debugging target issues an instrumentation event.
 
 ### Instance Methods
 
-#### `debugger.attach([protocolVersion])`
+#### `debugger.attach([protocolVersion, options])`
 
 * `protocolVersion` string (optional) - Requested debugging protocol version.
+* `options` Object (optional)
+  * `binary` boolean (optional) - Use the binary debugging protocol for this
+    attachment. Defaults to `false`. Child sessions use flattened routing.
 
 Attaches the debugger to the `webContents`.
 
@@ -77,7 +80,7 @@ Returns `boolean` - Whether a debugger is attached to the `webContents`.
 
 Detaches the debugger from the `webContents`.
 
-#### `debugger.sendCommand(method[, commandParams, sessionId])`
+#### `debugger.sendCommand(method[, commandParams, sessionId, options])`
 
 * `method` string - Method name, should be one of the methods defined by the
    [remote debugging protocol][rdp].
@@ -85,6 +88,12 @@ Detaches the debugger from the `webContents`.
 * `sessionId` string (optional) - send command to the target with associated
    debugging session id. The initial value can be obtained by sending
    [Target.attachToTarget][attachToTarget] message.
+* `options` Object (optional)
+  * `raw` boolean (optional) - With a binary attachment, resolve with a
+    `Buffer` containing the complete UTF-8 JSON reply, including `id`, `result`
+    and any `sessionId`. During asynchronous conversion, later events
+    and replies can arrive first, detaching rejects the pending reply, and a
+    lone surrogate stays escaped in the JSON. Protocol errors still reject. Defaults to `false`.
 
 [attachToTarget]: https://chromedevtools.github.io/devtools-protocol/tot/Target/#method-attachToTarget
 
